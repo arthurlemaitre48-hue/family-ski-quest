@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
 import { groupSlopes, parseWish, scoreSlope } from '../js/slopes.js';
 import { follow, offRoute } from '../js/guide.js';
-import { newSession, addFix, toRecord } from '../js/track.js';
+import { newSession, addFix, toRecord, liftDetector, slopeFinder } from '../js/track.js';
 import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel } from '../js/game.js';
 import { parseFixes } from '../js/native.js';
 import { keys } from '../js/i18n.js';
@@ -162,4 +162,45 @@ test('how far behind the family, and the day challenges', () => {
   assert.deepEqual(missions.map((m) => m.id), missionsFor(day, dayStats([])).map((m) => m.id));
   assert.equal(playerLevel(0).n, 1);
   assert.equal(playerLevel(26).n, 3);
+});
+
+/** move north for n seconds at a steady km/h, down `grade` of the distance, one point per second like the phone */
+function mover(S, lat = 45.3, alt = 2000) {
+  let t = S.start;
+  return (seconds, kmh, grade = 0, nearLift, slopeAt) => {
+    for (let i = 0; i < seconds; i++) {
+      t += 1000; lat += kmh / 3.6 / 111200; alt -= (kmh / 3.6) * grade;
+      addFix(S, { p: [lat, 6.58], alt, baro: alt, t, speed: kmh / 3.6, spdAcc: 0.3, acc: 5 }, nearLift, slopeAt);
+    }
+  };
+}
+
+test('driving home with the day still running does not count', () => {
+  const S = newSession('A', 0), go = mover(S);
+  go(120, 40, 0.15);   // skiing
+  const skied = S.dist;
+  go(600, 55, 0.02);   // ten minutes in the car, 9 km
+  assert.ok(S.dist - skied < 0.1, `car counted ${S.dist - skied} km`);
+  assert.ok(S.max < 45, `top speed from the car: ${S.max}`);
+});
+
+test('a fast flat stretch on a mapped slope is still skiing', () => {
+  const S = newSession('A', 0), go = mover(S);
+  const piste = () => ({ name: 'Plat', ref: '', diff: 1 });
+  go(180, 36, 0.04, () => 0, piste);
+  assert.ok(S.dist > 1.7, `counted only ${S.dist} km of 1.8`);
+});
+
+test('riding a cable car down is taken back', () => {
+  const S = newSession('A', 0), go = mover(S);
+  const cable = () => 2; // right under a cabin lift all the way
+  go(240, 25, 0.35, cable);
+  assert.ok(S.dist < 0.1, `cable car counted ${S.dist} km`);
+});
+
+test('lifts know which ones have cabins, and slopes are found under the skis', () => {
+  const near = liftDetector([{ type: 'lift', kind: 'gondola', pts: [[45, 6], [45.01, 6]] }, { type: 'lift', kind: 'chair_lift', pts: [[45, 7], [45.01, 7]] }]);
+  assert.deepEqual([near([45.005, 6]), near([45.005, 7]), near([45.005, 8])], [2, 1, 0]);
+  const slope = slopeFinder([{ type: 'piste', name: 'Combe', diff: 2, pts: [[45, 6], [45.01, 6]] }]);
+  assert.equal(slope([45.005, 6])?.name, 'Combe');
 });

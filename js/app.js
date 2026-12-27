@@ -583,7 +583,8 @@ async function stayAwake() { try { wake = await navigator.wakeLock.request('scre
 /** spoken news: stars, challenges, kilometres, and overtaking someone at home */
 function announce(fresh, starsBefore) {
   const day = todayKm(who), stars = starsFor(day);
-  if (fresh && stars > starsBefore) say(t('sayStar', { n: stars }));
+  if (fresh && stars > Math.max(starsBefore, live.stars || 0)) say(t('sayStar', { n: stars }));
+  live.stars = Math.max(stars, live.stars || 0); // a ride recognised late lowers the km: do not cheer twice
   if (Math.floor(live.dist / 5) > spokenKm) {
     spokenKm = Math.floor(live.dist / 5);
     if (fresh) say(t('sayKm', { k: spokenKm * 5, v: live.time ? Math.round((live.dist / live.time) * 3600) : 0 }));

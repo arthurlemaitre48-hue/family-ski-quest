@@ -81,20 +81,35 @@ const service = () => /ServiceRecord.*SkiTrackerService/.test(adb('shell', 'dump
 const recorded = () => Number(adb('shell', `run-as ${PKG} sh -c 'cat files/track-*.csv 2>/dev/null | wc -l'`));
 const screenshot = (name) => writeFileSync(name, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 const open = () => adb('shell', 'am', 'start', '-W', '-n', `${PKG}/.MainActivity`);
+const focus = () => adb('shell', 'dumpsys window | grep mCurrentFocus');
+/** a freshly booted emulator sometimes puts its home screen back on top; say so, show why, and return to the app */
+async function inFront(when) {
+  if (focus().includes(PKG)) return;
+  console.log(`::warning::the app was not in front ${when}: ${focus().trim()}`);
+  console.log(adb('logcat', '-b', 'events', '-d', '-t', '400').split('\n').filter((l) => /wm_(create|resume|pause|task|focus)|am_(crash|anr|kill|proc_died)|input_focus/.test(l)).slice(-40).join('\n'));
+  open();
+  await sleep(3000);
+}
 
 async function main() {
   adb('install', '-r', 'ski-quest.apk');
   for (const p of ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS']) adb('shell', 'pm', 'grant', PKG, `android.permission.${p}`);
   adb('shell', 'cmd', 'location', 'set-location-enabled', 'true');
   place('0');
+  try { adb('shell', 'am', 'wait-for-broadcast-idle'); } catch { /* older system */ }
+  await sleep(15000); // let the home screen finish starting
 
   open();
   let run = await page();
+  await inFront('after opening');
   const day = () => run(`JSON.parse(localStorage.getItem('fsq.live'))`);
   await run(`document.querySelector('nav button[data-view=ski]').click(); document.querySelector('#go').click()`);
   await sleep(6000);
+  await inFront('after starting the day');
   await ski(40);
   await sleep(3000);
+  await inFront('after skiing 40 s');
+  run = await page();
   let now = await day();
   const near = (km) => km > skied * 0.85 && km < skied * 1.1;
   check(service(), 'the recorder service is running');

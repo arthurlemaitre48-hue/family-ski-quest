@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import java.io.File;
@@ -47,6 +48,7 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
     private PowerManager.WakeLock lock;
     private volatile String session;
     private volatile double baro = Double.NaN;
+    private volatile long baroAt; // when the barometer last spoke
 
     static File trackFile(Context context, String session) {
         return new File(context.getFilesDir(), "track-" + String.valueOf(session).replaceAll("[^A-Za-z0-9_-]", "") + ".csv");
@@ -171,7 +173,8 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
                 l.hasAltitude() ? number(l.getAltitude()) : "",
                 l.hasSpeed() ? number(l.getSpeed()) : "",
                 l.hasSpeedAccuracy() ? number(l.getSpeedAccuracyMetersPerSecond()) : "",
-                Double.isNaN(baro) ? "" : number(baro));
+                // a barometer that stopped talking must not look like flat ground
+                Double.isNaN(baro) || SystemClock.elapsedRealtime() - baroAt > 5000 ? "" : number(baro));
         try (FileOutputStream out = new FileOutputStream(trackFile(this, session), true)) {
             out.write(line.getBytes(StandardCharsets.US_ASCII));
         } catch (IOException ignored) {
@@ -189,7 +192,9 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
     @Override
     public void onSensorChanged(SensorEvent event) {
         double height = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, event.values[0]);
-        baro = Double.isNaN(baro) ? height : baro * 0.85 + height * 0.15;
+        long now = SystemClock.elapsedRealtime();
+        baro = Double.isNaN(baro) || now - baroAt > 5000 ? height : baro * 0.85 + height * 0.15;
+        baroAt = now;
     }
 
     @Override
