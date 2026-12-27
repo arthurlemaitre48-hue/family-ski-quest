@@ -266,3 +266,37 @@ body[data-view=family] .hello{display:none}
 .all-numbers{margin-top:16px}
 .all-numbers summary{min-height:48px;display:flex;align-items:center;justify-content:center;border:2px solid var(--ink);border-radius:14px;font-weight:700;cursor:pointer}
 .all-numbers[open] summary{margin-bottom:12px}
+
+/* stars at your size, and the awards shown at dinner */
+.fair{margin:10px 0 14px;border:2px solid var(--line);border-radius:14px;background:var(--white);padding:0 12px}
+.fair.todo{border-color:var(--sun);box-shadow:0 0 0 2px var(--sun)}
+.fair summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;font:700 19px/1.1 Cond,sans-serif;cursor:pointer;list-style:none}
+.fair summary::-webkit-details-marker{display:none}
+.fair summary::after{content:'+';font-size:24px}
+.fair[open] summary::after{content:'−'}
+.fair>.hint{margin:0 0 4px}
+.fair[open]{padding-bottom:12px}
+.size p{display:flex;align-items:center;gap:8px;margin:12px 0 6px;font-weight:700}
+.size .seg button{min-height:52px;padding:6px 2px}
+.size .seg b,.size .seg small{display:block}
+.size .seg small{font-size:12px;font-weight:500}
+.gold{background:var(--sun);border-color:var(--ink)}
+.chips.with{flex-wrap:wrap;margin-top:8px}
+.chips.with button{min-height:48px}
+.chips.with button[aria-pressed=true]{background:var(--sun)}
+.chips.with button[aria-pressed=true]::after{content:'✓'}
+.total-line{font:italic 800 26px/1.15 Cond,sans-serif}
+.awards,.next{list-style:none}
+.award{display:block;width:100%;margin-top:12px;padding:12px 14px;text-align:left;background:var(--white);border:2px solid var(--ink);border-radius:14px}
+.award>b{display:block;font:italic 800 27px/1.1 Cond,sans-serif}
+.award .ask{display:block;margin-top:6px;color:var(--mute)}
+.award .winner{display:grid;grid-template-columns:30px 1fr;gap:10px;margin-top:8px;animation:pop .45s cubic-bezier(.3,1.7,.5,1) both}
+.award .winner>span>span:not(.stars),.award .winner small{display:block}
+.award .winner small{color:var(--mute)}
+.award strong{font-size:19px;margin-right:6px}
+.pass-body .award .stars{font-size:19px}
+#fairStart h2{margin-top:0}
+.next li{padding:9px 0;border-bottom:1px solid var(--line);font-weight:600}
+.next li>span{display:block}
+.next small{color:var(--mute);font-weight:500;margin-left:8px}
+@media (prefers-reduced-motion:reduce){.award .winner{animation:none}}

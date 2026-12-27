@@ -6,8 +6,9 @@ import { groupSlopes, parseWish, wishColors, homeLimit, avoidedLifts, scoreSlope
 import { parseQuestion, answer } from '../js/ask.js';
 import { follow, offRoute } from '../js/guide.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from '../js/track.js';
-import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel } from '../js/game.js';
+import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel, MISSIONS, daysWon, lastDay, familyGoal, awards, withMe, dayOf } from '../js/game.js';
 import { parseFixes } from '../js/native.js';
+import { gapText } from '../js/recap.js';
 import { t, keys, setLang } from '../js/i18n.js';
 import { deflateSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -365,4 +366,122 @@ test('weather is answered when asked, a snowy wish stays a wish, and "black = de
 test('"zero energy" is tired, "full of energy" is not', () => {
   for (const s of ['zero energy', 'zéro énergie', 'low energy', 'plus d’énergie', 'geen energie meer']) assert.equal(parseWish(s).energy, 'tired', s);
   assert.equal(parseWish('full of energy').energy, 'fresh');
+});
+
+const skied = (who, dist, more = {}) => ({ id: who + (more.start ?? ''), who, start: new Date('2026-12-27T09:30').getTime(), end: new Date('2026-12-27T16:00').getTime(), dist, drop: 100, time: 3000, liftTime: 0, max: 30, runs: 2, lifts: 2, longest: 1, slopes: 2, colors: {}, hours: {}, pts: [[1, 2, 3]], ...more });
+const DAY = '2026-12-27', KIDS = { Lea: 'S', Tom: 'M' };
+
+test('a small child is measured against their own size', () => {
+  assert.deepEqual([starsFor(4, 'S'), starsFor(4, 'M'), starsFor(4, 'L'), starsFor(4)], [3, 1, 0, 0]);
+  assert.equal(starsFor(9, 'S'), 5);
+  const sessions = [skied('Papa', 20), skied('Lea', 6)];
+  const board = familyDay(['Papa', 'Lea'], sessions, DAY, [], KIDS);
+  assert.deepEqual(board.map((r) => [r.name, r.stars]), [['Lea', 4], ['Papa', 3]]);
+  // what each one still has to ski, in their own kilometres
+  const papa = gaps(board, 'Papa'), lea = gaps(board, 'Lea');
+  assert.deepEqual([papa.rank, papa.ahead.name, papa.ahead.km, papa.ahead.mixed], [2, 'Lea', 10, true]);
+  assert.ok(Math.abs(lea.behind.km - 10) < 1e-9);
+  assert.equal(standing('Lea', sessions, DAY, 'S').stars, 4);
+  // without sizes it is the old game
+  assert.deepEqual(familyDay(['Papa', 'Lea'], sessions, DAY).map((r) => r.name), ['Papa', 'Lea']);
+});
+
+test('who won a past day follows the sizes', () => {
+  const sessions = [skied('Papa', 20), skied('Lea', 6)];
+  assert.equal(daysWon('Lea', ['Papa', 'Lea'], sessions, '2026-12-28', KIDS), 1);
+  assert.equal(daysWon('Papa', ['Papa', 'Lea'], sessions, '2026-12-28', KIDS), 0);
+  const last = lastDay(['Papa', 'Lea'], sessions, '2026-12-28', KIDS);
+  assert.deepEqual([last.winner.name, last.mixed], ['Lea', true]);
+});
+
+test('the same challenges for everyone, each at their size, and no harder colour for a little one', () => {
+  const none = dayStats([]);
+  const days = Array.from({ length: 60 }, (_, i) => dayOf(Date.UTC(2026, 11, 1, 12) + i * 864e5));
+  for (const day of days) {
+    const big = missionsFor(day, none), small = missionsFor(day, none, 'S');
+    assert.deepEqual(small.map((m) => m.id), big.map((m) => m.id));
+    small.forEach((m, i) => assert.ok(m.goal <= big[i].goal));
+    assert.ok(!small.some((m) => m.label === 'm_colors2'));
+  }
+  for (const lang of ['en', 'fr']) {
+    setLang(lang);
+    for (const m of MISSIONS) for (const goal of m.goal) assert.ok(!/undefined|\{|m_/.test(t(m.little?.label || 'm_' + m.id, { n: goal }) + t('m_' + m.id, { n: goal })), m.id);
+  }
+  setLang('en');
+});
+
+test('everyone who skied gets an award, and speed plays no part', () => {
+  const family = ['Papa', 'Maman', 'Tom', 'Lea', 'Mamie'];
+  const sessions = [skied('Papa', 24, { runs: 12, drop: 3000 }), skied('Maman', 15, { slopes: 7 }), skied('Tom', 11, { longest: 2.5 }), skied('Lea', 3)];
+  const list = awards(family, sessions, DAY, KIDS);
+  assert.deepEqual(list.map((a) => a.name), ['Papa', 'Maman', 'Tom', 'Lea']); // Mamie did not ski
+  const titles = list.map((a) => a.id).filter((id) => id !== 'team' && id !== 'record');
+  assert.equal(new Set(titles).size, titles.length);
+  setLang('en');
+  for (const a of list) assert.ok(t('aw_' + a.id) !== 'aw_' + a.id && t('ae_' + a.id) !== 'ae_' + a.id, a.id);
+  const fast = sessions.map((s) => (s.who === 'Lea' ? { ...s, max: 120 } : s));
+  assert.deepEqual(awards(family, fast, DAY, KIDS), list);
+});
+
+test('a best day ever is celebrated, even for two people at once', () => {
+  const before = { start: new Date('2026-12-26T10:00').getTime() };
+  const sessions = [skied('A', 5, before), skied('B', 2, before), skied('A', 8), skied('B', 3)];
+  assert.deepEqual(awards(['A', 'B'], sessions, DAY).map((a) => a.id), ['record', 'record']);
+});
+
+test('the family goal counts stars', () => {
+  const sessions = [skied('Papa', 20), skied('Lea', 6)];
+  assert.deepEqual(familyGoal(['Papa', 'Lea'], sessions, KIDS, DAY), { stars: 7, step: 12, next: 12, reached: 0 });
+  const more = [...sessions, skied('Papa', 45, { start: 1 }), skied('Lea', 9, { start: 1 })];
+  // cheered the day the line is crossed, not afterwards
+  assert.deepEqual(familyGoal(['Papa', 'Lea'], more, KIDS, DAY), { stars: 17, step: 12, next: 24, reached: 12 });
+  assert.equal(familyGoal(['Papa', 'Lea'], more, KIDS, '2026-12-28').reached, 0);
+});
+
+test('a child without a phone shares the day of whoever they skied with', () => {
+  const mine = skied('Maman', 6, { id: 'm1', hours: { 10: { d: 6, t: 900, max: 44 } } });
+  let sessions = withMe([mine], [mine], 'Lea', true);
+  const copy = sessions.find((s) => s.who === 'Lea');
+  assert.deepEqual([copy.dist, copy.with, copy.max, copy.hours['10'].max, copy.pts.length], [6, 'Maman', 0, 0, 0]);
+  assert.equal(withMe(sessions, [mine], 'Lea', true).length, 2); // tapping twice adds nothing
+  assert.equal(withMe(sessions, [mine], 'Lea', false).length, 1);
+
+  // it travels to another phone with the size, and counts once even if the other parent did the same
+  const code = exportCode(sessions, KIDS);
+  const there = importCode(code, []);
+  assert.deepEqual(there.map((s) => [s.who, s.size, s.with]), [['Maman', undefined, undefined], ['Lea', 'S', 'Maman']]);
+  const papa = skied('Papa', 6, { id: 'p1' });
+  const both = importCode(code, withMe([papa], [papa], 'Lea', true));
+  assert.equal(both.filter((s) => s.who === 'Lea').length, 1);
+
+  // a recording of their own always wins over the copy, whichever arrives first
+  const own = skied('Lea', 4, { id: 'l1' });
+  assert.deepEqual(importCode(exportCode([own]), sessions).filter((s) => s.who === 'Lea').map((s) => s.id), ['l1']);
+  assert.deepEqual(importCode(code, [own]).filter((s) => s.who === 'Lea').map((s) => s.id), ['l1']);
+  assert.deepEqual(withMe([mine, own], [mine], 'Lea', true).filter((s) => s.who === 'Lea').map((s) => s.id), ['l1']);
+});
+
+test('an old score code still comes in as before', () => {
+  const old = 'SKIQ:' + Buffer.from(JSON.stringify([{ id: 'x', who: 'Emma', start: 5, end: 9, dist: 7, drop: 1, time: 2, max: 3, runs: 1 }])).toString('base64');
+  const [s] = importCode(old, []);
+  assert.deepEqual([s.who, s.dist, 'size' in s, 'with' in s], ['Emma', 7, false, false]);
+  assert.equal(importCode('SKIQ:' + Buffer.from(JSON.stringify([{ id: 'y', who: 'E', start: 5, size: 'XXL' }])).toString('base64'), [])[0].size, undefined);
+});
+
+test('the assistant ranks and compares by size', () => {
+  const now = Date.now(), records = [skied('Papa', 20, { start: now }), skied('Lea', 6, { start: now })];
+  const ask = (text) => answer(parseQuestion(text, ['Papa', 'Lea'], 'Papa'), { family: ['Papa', 'Lea'], me: 'Papa', records, levelOf: () => 1, sizeOf: (n) => KIDS[n], now });
+  setLang('en');
+  assert.match(ask('who is winning?'), /1\. Lea 6\.0 km, 2\. you 20\.0 km/);
+  assert.equal(ask('am I ahead of Lea?'), 'Ski 10.0 km more to pass Lea.');
+  assert.match(ask('how many stars does Lea have?'), /4\/5 stars, 3\.0 km/);
+});
+
+test('skiing side by side is a draw, not "0.0 km ahead"', () => {
+  const sessions = [skied('Mum', 8), skied('Leo', 8)];
+  const board = familyDay(['Mum', 'Leo'], sessions, DAY);
+  assert.equal(lastDay(['Mum', 'Leo'], sessions, '2026-12-28').tie, true);
+  setLang('en');
+  assert.equal(gapText(board, 'Mum'), 'You and Leo are level.');
+  assert.equal(gapText(board, 'Leo', false), 'Leo and Mum are level.');
 });

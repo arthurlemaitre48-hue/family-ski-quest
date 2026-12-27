@@ -19,6 +19,9 @@ Download [ski-quest.apk](https://github.com/arthurlemaitre48-hue/family-ski-ques
 - Speed, average and top speed, hour by hour.
 - Voice in your earphones: next step, new star, every 5 km, challenges, overtaking someone at home.
 - A recap of the day: stars, level, how far you are from each family member, every run by name, hour by hour.
+- Stars at your size: little, medium or big. Stars, levels, challenges and the winner follow it, so a small child can beat a strong parent. Only distance counts, never speed.
+- A child with no phone? After your day, tap their name: it counts for them too.
+- Evening awards to show at dinner: one title for everyone who skied, the family star goal and tomorrow's challenges.
 - Three new challenges every day, the same for the whole family.
 - "Take me back down": a route to the bottom at your level.
 

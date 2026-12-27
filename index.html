@@ -36,6 +36,13 @@
     <button type="button" class="link" id="helloSkip" data-i18n="later"></button>
   </form>
 
+  <div id="fairStart" class="hello" hidden>
+    <h2 data-i18n="fairTitle"></h2>
+    <p class="hint" data-i18n="fairHint"></p>
+    <div id="fairStartRows"></div>
+    <button type="button" class="primary" id="fairDone" data-i18n="fairDone"></button>
+  </div>
+
   <section id="view-route" class="view">
     <div id="install" class="install" hidden></div>
     <p id="status" class="status" role="status"></p>
@@ -119,7 +126,9 @@
     <p id="rematchFamily" class="rematch" hidden></p>
     <div id="familyRun"></div>
     <p class="hint" data-i18n="rules"></p>
+    <details id="fair" class="fair"><summary data-i18n="fairTitle"></summary><p class="hint" data-i18n="fairHint"></p><div id="fairRows"></div></details>
     <div id="famToday"></div>
+    <button id="awards" class="secondary wide gold" hidden></button>
     <button id="addTheirs" class="primary" data-i18n="addTheirs"></button>
     <button id="send" class="secondary wide" data-i18n="send"></button>
     <p class="hint" data-i18n="phonesHint"></p>

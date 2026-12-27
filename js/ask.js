@@ -2,7 +2,7 @@
 import { t } from './i18n.js';
 import { plain, colorsIn, ANY_COLOR } from './slopes.js';
 import { fmt, clock, duration } from './recap.js';
-import { STAR_KM, starsFor, standing, dayStats, dayOf, playerLevel } from './game.js';
+import { factor, starGates, starsFor, standing, dayStats, dayOf, playerLevel } from './game.js';
 
 const COLOR_KEYS = ['green', 'blue', 'red', 'black'];
 /* The first topic that fits wins. Every pattern needs words about the numbers, so that a wish never fits one. */
@@ -73,7 +73,8 @@ export function parseQuestion(text, family = [], me = '') {
 }
 
 /** a short sentence in the app's language. `records` = saved sessions plus the one being skied */
-export function answer(q, { family, me, records, levelOf, weather = null, now = Date.now() }) {
+export function answer(q, { family, me, records, levelOf, sizeOf = () => undefined, weather = null, now = Date.now() }) {
+  const f = (n) => factor(sizeOf(n));
   if (q.topic === 'unknown') return t('aUnknown');
   if (q.topic === 'weather') {
     if (q.when !== 'today') return t('aNoForecast');
@@ -90,13 +91,13 @@ export function answer(q, { family, me, records, levelOf, weather = null, now = 
   const say = (key, vars) => t(key, { who: label(name), ...vars });
   const unit = (key, n) => t(key).split('|')[n === 1 ? 0 : 1];
   // a score pasted from another phone can be hours old: say from when
-  const stamp = (n) => (n !== me && q.when === 'today' && of(n).length && !of(n).some((r) => r.pts?.length)
+  const stamp = (n) => (n !== me && q.when === 'today' && of(n).length && !of(n).some((r) => r.pts?.length || r.with)
     ? ` (${t('atTime', { t: clock(Math.max(...of(n).map((r) => r.end || r.start))) })})` : '');
 
   const ranking = (names) => {
-    const rows = names.map((n) => ({ n, km: dayStats(of(n)).dist })).filter((r) => r.km >= 0.05).sort((a, b) => b.km - a.km);
+    const rows = names.map((n) => ({ n, km: dayStats(of(n)).dist })).filter((r) => r.km >= 0.05).sort((a, b) => b.km / f(b.n) - a.km / f(a.n));
     if (!rows.length) return t('aNone', { who: when });
-    const rank = (r) => 1 + rows.filter((o) => o.km - r.km >= 0.05).length;
+    const rank = (r) => 1 + rows.filter((o) => o.km / f(o.n) - r.km / f(r.n) >= 0.05).length;
     return t('aLine', { who: when, v: rows.map((r) => `${rank(r)}. ${r.n === me ? t('you') : r.n} ${fmt(r.km)} km${stamp(r.n)}`).join(', ') });
   };
 
@@ -106,16 +107,20 @@ export function answer(q, { family, me, records, levelOf, weather = null, now = 
     const [x, y] = [a, b].map((n) => dayStats(of(n)).dist);
     const unknown = [a, b].filter((n) => n !== me && !of(n).length).map((n) => t('aNoScore', { who: n }));
     if (unknown.length) return [ranking([a, b]), ...unknown].join(' ');
-    if (q.when !== 'today' || x < 0.05 && y < 0.05 || Math.abs(x - y) < 0.05) return ranking([a, b]);
-    const k = fmt(Math.abs(x - y));
-    const line = a === me ? t(x > y ? 'aheadOf' : 'behindOf', { n: b, k }) : t('theyAhead', { n: x > y ? a : b, o: x > y ? b : a, k });
+    const level = Math.abs(x / f(a) - y / f(b)) < 0.05, first = x / f(a) > y / f(b);
+    if (q.when !== 'today' || x < 0.05 && y < 0.05 || level) return ranking([a, b]);
+    // how far the one behind still has to ski, in their own kilometres
+    const [lead, chase] = first ? [a, b] : [b, a], [ahead, back] = first ? [x, y] : [y, x];
+    const k = fmt((ahead * f(chase)) / f(lead) - back), mixed = f(a) !== f(b);
+    const line = a === me ? t(first ? (mixed ? 'toCatch' : 'aheadOf') : (mixed ? 'toPass' : 'behindOf'), { n: b, k })
+      : mixed ? t('theyNeed', { o: chase, n: lead, k }) : t('theyAhead', { n: lead, o: chase, k });
     return line + stamp(a) + stamp(b);
   }
   if (q.topic === 'level') {
     if (name !== me && !records.some((r) => r.who === name)) return t('aNoScore', { who: name });
-    const total = standing(name, records).total, level = playerLevel(total);
+    const total = standing(name, records).total, level = playerLevel(total / f(name));
     return [name === me ? '' : `${name}.`, `${t('pLevel', { n: level.n })}, ${t('lv' + level.n)}.`,
-      level.to === null ? `${t('pMax')}.` : `${t('pNext', { k: fmt(level.to - total), n: level.n + 1 })}.`,
+      level.to === null ? `${t('pMax')}.` : `${t('pNext', { k: fmt(level.to * f(name) - total), n: level.n + 1 })}.`,
       t('aSlopes', { c: t(COLOR_KEYS[levelOf(name)]).toLowerCase() })].filter(Boolean).join(' ');
   }
   if (q.topic === 'km' && q.together && !q.names.length && family.length > 1) {
@@ -124,8 +129,8 @@ export function answer(q, { family, me, records, levelOf, weather = null, now = 
   }
   if (!list.length && name !== me) return say('aNoScore');
   if (q.topic === 'star') {
-    if (q.when === 'total') { const n = standing(name, records).stars; return say('aCount', { v: n, u: unit('uStar', n) }); }
-    const n = starsFor(s.dist), next = STAR_KM.find((v) => s.dist < v);
+    if (q.when === 'total') { const n = standing(name, records, undefined, sizeOf(name)).stars; return say('aCount', { v: n, u: unit('uStar', n) }); }
+    const n = starsFor(s.dist, sizeOf(name)), next = starGates(sizeOf(name)).find((v) => s.dist < v - 1e-9);
     if (q.when === 'yesterday') return say('aCount', { v: n, u: unit('uStar', n) });
     return next ? say('aStar', { s: n, k: fmt(next - s.dist) }) : `${label(name)}. ${t('allStars')}`;
   }

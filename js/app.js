@@ -4,11 +4,11 @@ import { buildGraph, findRoutes, effectiveLevel, slopeRouter, routeDown } from '
 import { PRESETS, searchStations, nearbyStations, loadStation, weather, slopeStats } from './station.js';
 import { groupSlopes, parseWish, wishColors, homeLimit, avoidedLifts, scoreSlope } from './slopes.js';
 import { parseQuestion, answer } from './ask.js';
-import { fmt, starHtml, duration, hoursTable, missionsHtml, levelHtml, familyBars, gapText, recapHtml } from './recap.js';
+import { fmt, short, starHtml, duration, hoursTable, missionsHtml, missionText, levelHtml, familyBars, gapText, goalHtml, recapHtml, awardsHtml } from './recap.js';
 import { follow, offRoute } from './guide.js';
 import { isNative, tracker, clipboard, startTracking, speak, canSpeak, nativeShare } from './native.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from './track.js';
-import { STAR_KM, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon } from './game.js';
+import { STAR_KM, factor, starGates, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon, withMe } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const L = window.L;
@@ -26,7 +26,7 @@ let live = load('live', null), tracking = null, wake = null, lastSpeed = 0, last
 let drawnAt = 0, drawnFor = '', revivedAt = 0, slopeAt = () => null, stationReady = Promise.resolve(), finishing = false, checkedAt = 0, noteAt = 0, detectedAt = 0, liveCache = null, restricted = false, homeMsg = '';
 let who = live?.who || load('who', family[0]);
 if (!family.includes(who)) who = family[0];
-let levels = load('levels', {}), skiers = load('skiers', [who]), override = null;
+let levels = load('levels', {}), sizes = load('sizes', {}), skiers = load('skiers', [who]), override = null;
 let slopes = [], guide = load('guide', null), voice = load('voice', false), spokenKm = 0;
 const levelOf = (name) => levels[name] ?? prefs.level;
 const activeSkiers = () => { const list = skiers.filter((n) => family.includes(n)); return list.length ? list : [who]; };
@@ -279,7 +279,7 @@ $('wishForm').onsubmit = async (e) => {
   const reply = (html) => { host.innerHTML = html; $('wish').blur(); host.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
   // a question about the day gets a sentence, never a slope search
   const question = parseQuestion(text, family, who);
-  if (question) return reply(`<p class="gap">${esc(answer(question, { family, me: who, levelOf, records: [...sessions, ...liveToday()], weather: weatherData }))}</p>`);
+  if (question) return reply(`<p class="gap">${esc(answer(question, { family, me: who, levelOf, sizeOf: (n) => sizes[n], records: [...sessions, ...liveToday()], weather: weatherData }))}</p>`);
   const wish = parseWish(text);
   if (wish.home) { show('ski'); return goHome(homeLimit(wish)); }
   if (wish.empty) return reply(understood(wish));
@@ -472,7 +472,9 @@ const todays = (name) => sessions.filter((s) => s.who === name && dayOf(s.start)
 /* ---------- the star run: a slope with five star gates ---------- */
 const STAR = 'M0-11L3.2-3.6 11-3 5 2.4 6.8 10 0 5.9-6.8 10-5 2.4-11-3-3.2-3.6Z';
 function starRun(host, skiers) {
-  const mine = skiers.find((x) => x.name === who)?.km || 0;
+  const mine = skiers.find((x) => x.name === who)?.km || 0, own = factor(sizes[who]);
+  // with two sizes in the family the gates stand for stars, not for one distance
+  const mixed = new Set(family.map((n) => factor(sizes[n]))).size > 1;
   host.innerHTML = `<svg class="run" viewBox="0 0 340 172" aria-hidden="true">
     <path class="piste" d="M24 44C90 34 112 84 172 86S262 124 318 128"/><path class="track" d="M24 44C90 34 112 84 172 86S262 124 318 128"/><g class="gates"></g></svg>`;
   const svg = host.firstElementChild, line = svg.querySelector('.track'), g = svg.querySelector('.gates'), len = line.getTotalLength();
@@ -484,15 +486,16 @@ function starRun(host, skiers) {
   };
   const ns = 'http://www.w3.org/2000/svg';
   const add = (tag, attrs, parent = g) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.append(e); return e; };
-  STAR_KM.forEach((v, i) => {
+  starGates(sizes[who]).forEach((v, i) => {
     const p = line.getPointAtLength((len * (i + 1)) / 5);
-    add('path', { class: 'star' + (mine >= v ? ' on' : ''), d: STAR, transform: `translate(${p.x} ${p.y - 29})` });
-    add('text', { x: p.x, y: p.y + 36 }).textContent = `${v} km`;
+    add('path', { class: 'star' + (mine >= v - 1e-9 ? ' on' : ''), d: STAR, transform: `translate(${p.x} ${p.y - 29})` });
+    if (!mixed) add('text', { x: p.x, y: p.y + 36 }).textContent = `${short(v)} km`;
   });
   // people at the same spot are stacked, so nobody looks further than they are; I am drawn last, on top
   const placed = [];
-  [...skiers].sort((a, b) => (b.name === who) - (a.name === who) || b.km - a.km).forEach((s) => {
-    const p = line.getPointAtLength(along(s.km));
+  const far = (s) => s.km / (s.name === who ? own : factor(sizes[s.name])); // each on their own scale
+  [...skiers].sort((a, b) => (b.name === who) - (a.name === who) || far(b) - far(a)).forEach((s) => {
+    const p = line.getPointAtLength(along(far(s)));
     const step = [0, -23, 23, -46, 46, -69, 69, 92, -92].find((dy) => p.y + dy > 15 && p.y + dy < 157 && !placed.some((q) => Math.hypot(q.x - p.x, q.y - (p.y + dy)) < 21)) ?? 0;
     placed.push({ x: p.x, y: p.y + step, name: s.name, color: s.color });
   });
@@ -523,27 +526,29 @@ const ordinal = (n) => (getLang() === 'fr' ? (n === 1 ? '1er' : n + 'e') : n + (
 const liveToday = () => (live && dayOf(live.start) === dayOf(Date.now()) ? [liveRecord()] : []);
 const todayKm = (name) => standing(name, sessions).today + (live && live.who === name && dayOf(live.start) === dayOf(Date.now()) ? live.dist : 0);
 const todayStats = (name) => dayStats([...todays(name), ...liveToday().filter((r) => r.who === name)]);
-const familyNow = () => familyDay(family, sessions, dayOf(Date.now()), liveToday());
+const familyNow = () => familyDay(family, sessions, dayOf(Date.now()), liveToday(), sizes);
 function gapShort() {
   const g = gaps(familyNow(), who);
   if (!g || g.of === 1) return '';
-  return g.ahead ? t('catchUp', { n: g.ahead.name, k: fmt(g.ahead.km) }) : g.behind ? t('inLead', { n: g.behind.name, k: fmt(g.behind.km) }) : '';
+  if (g.ahead) return t('catchUp', { n: g.ahead.name, k: fmt(g.ahead.km) });
+  if (!g.behind) return '';
+  return g.behind.km < 0.05 ? t('tiedShort', { n: g.behind.name }) : t(g.behind.mixed ? 'leadCatch' : 'inLead', { n: g.behind.name, k: fmt(g.behind.km) });
 }
 /** what the lock screen shows */
 function noteTexts() {
-  const day = todayKm(who), stars = starsFor(day);
+  const day = todayKm(who), stars = starsFor(day, sizes[who]);
   return { title: t('notifTitle'), text: [`${fmt(day)} km`, stars ? '★'.repeat(stars) : '', gapShort()].filter(Boolean).join(', '), finish: t('finishShort') };
 }
 
 /** "Yesterday Emma won with 24 km. Rematch?" */
 function renderRematch(host, show_) {
-  const last = show_ ? lastDay(family, sessions) : null;
+  const last = show_ ? lastDay(family, sessions, dayOf(Date.now()), sizes) : null;
   host.hidden = !last;
   if (!last) return;
   const yesterday = last.day === dayOf(Date.now() - 864e5);
   const when = yesterday ? t('yesterday') : new Date(last.day + 'T12:00').toLocaleDateString(getLang(), { weekday: 'long', day: 'numeric', month: 'long' });
   const k = fmt(last.winner.km);
-  host.textContent = last.board.length > 1 ? t('rematch', { when, n: last.winner.name, k })
+  host.textContent = last.board.length > 1 && !last.tie ? t(last.mixed ? 'rematchFair' : 'rematch', { when, n: last.winner.name, k, s: last.winner.stars })
     : last.winner.name === who ? t('beatSelf', { when, k }) : t('rematchOne', { when, n: last.winner.name, k });
 }
 
@@ -578,16 +583,16 @@ function renderLive() {
   const gps = live && stateKey !== 'sGps' && lastAcc != null && Date.now() - lastFixAt < 15000 ? t('gpsAcc', { n: Math.round(lastAcc) }) : '';
   $('state').textContent = homeMsg ? t(homeMsg) : [t(stateKey === 'sWait' && isNative ? 'sWaitApp' : stateKey), gps].filter(Boolean).join(', ');
   $('since').textContent = live ? t('dayTime', { t: duration((Date.now() - live.start) / 1000) }) : '';
-  const day = todayKm(who), next = STAR_KM.find((v) => day < v);
+  const day = todayKm(who), next = starGates(sizes[who]).find((v) => day < v - 1e-9);
   $('toStar').textContent = next ? t('toStar', { n: fmt(next - day) }) : t('allStars');
   const g = gaps(familyNow(), who), short = gapShort();
   $('todayLine').hidden = !live && day < 0.1;
-  $('todayLine').innerHTML = `${starHtml(starsFor(day))} <b>${esc(t('todayKm', { km: fmt(day) }))}</b>${short ? `<span>${esc(`${t('rank', { n: ordinal(g.rank), m: g.of })}, ${short}`)}</span>` : ''}`;
+  $('todayLine').innerHTML = `${starHtml(starsFor(day, sizes[who]))} <b>${esc(t('todayKm', { km: fmt(day) }))}</b>${short ? `<span>${esc(`${t('rank', { n: ordinal(g.rank), m: g.of })}, ${short}`)}</span>` : ''}`;
   if (document.body.dataset.view !== 'ski') return;
   if (Date.now() - drawnAt < 4000 && drawnFor === who + (live?.id || '') + getLang()) return; // the slower parts
   drawnAt = Date.now(); drawnFor = who + (live?.id || '') + getLang();
   const stats = todayStats(who);
-  $('missions').innerHTML = `<h3>${esc(t('challenges'))}</h3>${missionsHtml(missionsFor(dayOf(Date.now()), stats))}`;
+  $('missions').innerHTML = `<h3>${esc(t('challenges'))}</h3>${missionsHtml(missionsFor(dayOf(Date.now()), stats, sizes[who]))}`;
   $('hoursToday').innerHTML = hoursTable(stats.hours);
   trail.setLatLngs((live?.pts || []).map((p) => [p[0], p[1]]));
   starRun($('myRun'), family.map((n) => ({ name: n, km: todayKm(n), color: colorOf(n) })).filter((x) => x.name === who || x.km > 0));
@@ -597,7 +602,7 @@ async function stayAwake() { try { wake = await navigator.wakeLock.request('scre
 
 /** spoken news: stars, challenges, kilometres, and overtaking someone at home */
 function announce(fresh, starsBefore) {
-  const day = todayKm(who), stars = starsFor(day);
+  const day = todayKm(who), stars = starsFor(day, sizes[who]);
   if (fresh && stars > Math.max(starsBefore, live.stars || 0)) say(t('sayStar', { n: stars }));
   live.stars = Math.max(stars, live.stars || 0); // a ride recognised late lowers the km: do not cheer twice
   if (Math.floor(live.dist / 5) > spokenKm) {
@@ -606,10 +611,10 @@ function announce(fresh, starsBefore) {
   }
   if (Date.now() - checkedAt < 10000) return;
   checkedAt = Date.now();
-  const done = missionsFor(dayOf(Date.now()), todayStats(who)).filter((m) => m.done).map((m) => m.id);
-  const fresh1 = done.find((id) => !(live.done || []).includes(id));
-  if (fresh && fresh1) say(t('sayMission', { x: t('m_' + fresh1) }));
-  live.done = done;
+  const reached = missionsFor(dayOf(Date.now()), todayStats(who), sizes[who]).filter((m) => m.done);
+  const fresh1 = reached.find((m) => !(live.done || []).includes(m.id));
+  if (fresh && fresh1) say(t('sayMission', { x: missionText(fresh1) }));
+  live.done = reached.map((m) => m.id);
   const g = gaps(familyNow(), who);
   if (g && live.rank && g.rank < live.rank && g.behind && fresh) say(t('passed', { n: g.behind.name }));
   live.rank = g?.rank;
@@ -627,7 +632,7 @@ async function detectStation(p) {
 
 function onFixes(fixes, offset) {
   if (!live) return;
-  const starsBefore = starsFor(todayKm(who));
+  const starsBefore = starsFor(todayKm(who), sizes[who]);
   let state = null, fix = null;
   for (const f of fixes) {
     const result = addFix(live, f, nearLift, slopeAt);
@@ -795,32 +800,28 @@ function openRecap(r) {
   const sheet = $('sheet'), day = dayOf(r.start);
   const records = sessions.filter((s) => s.who === r.who && dayOf(s.start) === day).sort((a, b) => a.start - b.start);
   if (!records.length) return;
-  sheet.innerHTML = recapHtml({ records, sessions, family, colorOf, initial, me: who });
-  $('passClose').onclick = $('passX').onclick = () => sheet.close();
-  $('passAdd').onclick = async () => {
-    const result = await addFromClipboard();
-    if (result === 'merged') { openRecap(r); $('passMsg').textContent = t(result); return; }
-    $('passMsg').textContent = t(result);
-    $('passMerge').hidden = false; $('passMerge').querySelector('input').focus();
-  };
+  sheet.innerHTML = recapHtml({ records, sessions, family, colorOf, initial, me: who, sizes });
+  wireSheet(() => openRecap(r));
+  $('passAwards').onclick = () => openAwards(day);
+  sheet.querySelectorAll('[data-with]').forEach((b) => (b.onclick = () => {
+    sessions = withMe(sessions, records, b.dataset.with, b.getAttribute('aria-pressed') !== 'true'); save('sessions', sessions);
+    renderFamily(); renderSki();
+    const top = sheet.scrollTop;
+    openRecap(r); sheet.scrollTop = top;
+  }));
   if ($('passShare')) $('passShare').onclick = () => {
     const anonymous = records[0].who;
     if ((anonymous === 'Me' || anonymous === 'Moi') && !rename(anonymous)) return;
     const name = records[0].who, stats = dayStats(records);
     if (name !== anonymous) openRecap(r);
-    share(t('shareDay', { who: name, km: fmt(stats.dist), stars: '⭐'.repeat(starsFor(stats.dist)), code: exportCode(records) }), $('passShare'));
-  };
-  $('passMerge').onsubmit = (e) => {
-    e.preventDefault();
-    try {
-      sessions = imported(e.target.querySelector('input').value); save('sessions', sessions);
-      renderFamily(); openRecap(r); $('passMsg').textContent = t('merged');
-    } catch { $('passMsg').textContent = t('badCode'); }
+    // whoever skied with me has no phone to send from
+    const along = sessions.filter((s) => s.with === name && dayOf(s.start) === day);
+    share(t('shareDay', { who: name, km: fmt(stats.dist), stars: '⭐'.repeat(starsFor(stats.dist, sizes[name])), code: exportCode([...records, ...along], sizes) }), $('passShare'));
   };
   $('passDelete').onclick = () => {
     if (!confirm(t('confirmDel'))) return;
-    const gone = new Set(records.map((x) => x.id)); // the whole day that is on screen
-    sessions = sessions.filter((s) => !gone.has(s.id)); save('sessions', sessions);
+    const gone = new Set(records.map((x) => x.id)); // the whole day that is on screen, and its copies for others
+    sessions = sessions.filter((s) => !gone.has(s.id) && !(s.with && gone.has(s.id.slice(0, s.id.lastIndexOf('~'))))); save('sessions', sessions);
     sheet.close(); renderFamily(); renderSki();
   };
   if ($('allRuns')) $('allRuns').onclick = (e) => { sheet.querySelector('.runs').classList.add('all'); e.target.remove(); };
@@ -829,6 +830,44 @@ function openRecap(r) {
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
+/** closing, and pasting the others' scores: the same on the recap and on the awards */
+function wireSheet(again) {
+  const sheet = $('sheet');
+  $('passClose').onclick = $('passX').onclick = () => sheet.close();
+  if (!$('passAdd')) return;
+  $('passAdd').onclick = async () => {
+    const result = await addFromClipboard();
+    if (result === 'merged') again();
+    else { $('passMerge').hidden = false; $('passMerge').querySelector('input').focus(); }
+    if ($('passMsg')) $('passMsg').textContent = t(result);
+  };
+  $('passMerge').onsubmit = (e) => {
+    e.preventDefault();
+    try {
+      sessions = imported(e.target.querySelector('input').value); save('sessions', sessions);
+      renderFamily(); again();
+      if ($('passMsg')) $('passMsg').textContent = t('merged');
+    } catch { $('passMsg').textContent = t('badCode'); }
+  };
+}
+
+/* ---------- the awards, to show at dinner ---------- */
+function openAwards(day) {
+  const sheet = $('sheet');
+  sheet.innerHTML = awardsHtml({ sessions: [...sessions, ...liveToday()], family, day, sizes, colorOf, initial, reward: load('reward', '') });
+  wireSheet(() => openAwards(day));
+  sheet.querySelectorAll('.award').forEach((b) => (b.onclick = () => {
+    b.setAttribute('aria-expanded', 'true');
+    b.querySelector('.ask').hidden = true; b.querySelector('.winner').hidden = false;
+  }));
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+/** today, or the last day anyone skied */
+const awardsDay = () => [...sessions, ...liveToday()].filter((s) => s.dist >= 0.1 && family.includes(s.who))
+  .map((s) => dayOf(s.start)).filter((d) => d <= dayOf(Date.now())).sort().at(-1);
+$('awards').onclick = () => openAwards(awardsDay());
+
 async function share(text, button) {
   try {
     if (await nativeShare(text)) return;
@@ -843,7 +882,11 @@ async function share(text, button) {
 /* ---------- family ---------- */
 let open = null;
 /** my own message pasted back must not count the day I am skiing a second time */
-const imported = (text) => importCode(text, sessions).filter((x) => x.id !== live?.id);
+function imported(text) {
+  for (const s of importCode(text, [])) if (s.size && !sizes[s.who]) sizes[s.who] = s.size;
+  save('sizes', sizes);
+  return importCode(text, sessions).filter((x) => x.id !== live?.id);
+}
 async function readClipboard() {
   try { if (clipboard) return (await clipboard.read()).value || ''; } catch { /* try the web way */ }
   try { return await navigator.clipboard.readText(); } catch { return null; }
@@ -864,27 +907,51 @@ $('addTheirs').onclick = async () => {
 };
 $('reward').oninput = (e) => { save('reward', e.target.value.slice(0, 40)); renderGoal(); };
 function renderGoal() {
-  const total = family.reduce((a, n) => a + standing(n, sessions).total, 0), goal = (Math.floor(total / 100) + 1) * 100, reward = load('reward', '');
+  const reward = load('reward', ''), goal = goalHtml(family, [...sessions, ...liveToday()], sizes, reward);
   if (document.activeElement !== $('reward')) $('reward').value = reward;
-  $('goalFill').style.width = `${total % 100}%`;
-  const reached = goal - 100 >= 100 && total - (goal - 100) < 30 ? t('goalReached', { b: goal - 100 }) + ' ' : '';
-  $('goalLine').textContent = reached + t(reward ? 'goalReward' : 'goalLine', { a: fmt(total), b: goal, r: reward });
+  $('goalFill').style.width = `${goal.part}%`;
+  $('goalLine').textContent = goal.line;
+}
+
+/* ---------- sizes: the same stars for short legs and long ones ---------- */
+function sizeRows(host) {
+  host.replaceChildren(...family.map((n) => {
+    const row = document.createElement('div');
+    row.className = 'size';
+    row.innerHTML = `<p><span class="av" style="--c:${colorOf(n)}">${esc(initial(n))}</span>${esc(n)}</p><div class="seg" role="radiogroup" aria-label="${esc(n)}"></div>`;
+    radios(row.querySelector('.seg'), ['S', 'M', 'L'].map((k) => {
+      const gates = starGates(k);
+      return [k, `<b>${esc(t('size' + k))}</b><small>${esc(t('sizeRange', { a: short(gates[0]), b: short(gates.at(-1)) }))}</small>`];
+    }), sizes[n] || 'L', (v) => setSize(n, v));
+    return row;
+  }));
+}
+function setSize(name, size) {
+  sizes[name] = size; save('sizes', sizes);
+  if (live?.who === name) { live.stars = starsFor(todayKm(name), size); delete live.rank; } // no cheering for a setting
+  renderFamily(); renderHello(); renderSki();
 }
 function renderFamily() {
   for (const s of sessions) if (!family.includes(s.who)) family.push(s.who);
   save('family', family);
-  const rows = family.map((n) => standing(n, sessions)).sort((a, b) => b.stars - a.stars || b.total - a.total);
+  const rows = family.map((n) => standing(n, sessions, dayOf(Date.now()), sizes[n]))
+    .sort((a, b) => b.stars - a.stars || b.total / factor(sizes[b.name]) - a.total / factor(sizes[a.name]));
+  sizeRows($('fairRows'));
+  $('fair').classList.toggle('todo', family.length > 1 && !family.some((n) => sizes[n]));
+  const last = awardsDay();
+  $('awards').hidden = !last;
+  if (last) $('awards').textContent = t(last === dayOf(Date.now()) ? 'awardsBtn' : 'awardsPast');
   if (document.body.dataset.view === 'family') starRun($('familyRun'), family.map((n) => ({ name: n, km: todayKm(n), color: colorOf(n) })));
   const today = familyNow();
   $('famToday').innerHTML = `<p class="gap">${esc(gapText(today, who))}</p>${familyBars(today, who, colorOf, initial)}`;
   renderRematch($('rematchFamily'), today.every((r) => r.km < 0.1));
-  const won = new Map(family.map((n) => [n, daysWon(n, family, sessions)]));
+  const won = new Map(family.map((n) => [n, daysWon(n, family, sessions, dayOf(Date.now()), sizes)]));
   $('board').replaceChildren(...rows.map((r, i) => {
     const li = document.createElement('li'), mine = sessions.filter((s) => s.who === r.name).sort((a, b) => b.start - a.start);
     li.innerHTML = `<details ${open === r.name ? 'open' : ''}><summary><span class="pos">${i + 1}</span><span class="av" style="--c:${colorOf(r.name)}">${esc(initial(r.name))}</span>
       <span>${esc(r.name)}<small>${esc([t('totalLine', { km: fmt(r.total), s: r.stars }), won.get(r.name) ? t(won.get(r.name) === 1 ? 'daysWon1' : 'daysWon', { n: won.get(r.name) }) : ''].filter(Boolean).join(', '))}</small></span>
-      <span>${starHtml(starsFor(r.today))}<small>${esc(t('todayKm', { km: fmt(r.today) }))}</small></span></summary>
-      <div class="more">${levelHtml(r.total)}<p class="hint">${esc(t('myLevel', { n: r.name }))}</p><div class="mini" role="radiogroup"></div><div class="badges">${Object.entries(r.badges).map(([k, on]) => `<span class="${on ? 'on' : ''}">${esc(t('b_' + k))}</span>`).join('')}</div>
+      <span>${starHtml(starsFor(r.today, sizes[r.name]))}<small>${esc(t('todayKm', { km: fmt(r.today) }))}</small></span></summary>
+      <div class="more">${levelHtml(r.total, 0, factor(sizes[r.name]))}<p class="hint">${esc(t('myLevel', { n: r.name }))}</p><div class="mini" role="radiogroup"></div><div class="badges">${Object.entries(r.badges).map(([k, on]) => `<span class="${on ? 'on' : ''}">${esc(t('b_' + k))}</span>`).join('')}</div>
       ${hoursTable(hourly(mine))}<div class="list">${mine.length ? '' : `<p class="hint">${esc(t('noSessions'))}</p>`}</div>
       <button class="link rename">${esc(t('rename'))}</button>
       ${family.length > 1 ? `<button class="link remove">${esc(t('remove'))}</button>` : ''}</div></details>`;
@@ -905,8 +972,9 @@ function renderFamily() {
     if (remove) remove.onclick = () => {
       if (live?.who === r.name || !confirm(t('confirmRemove', { n: r.name }))) return;
       family = family.filter((n) => n !== r.name); sessions = sessions.filter((s) => s.who !== r.name);
+      delete sizes[r.name];
       if (who === r.name) who = family[0];
-      save('family', family); save('sessions', sessions); save('who', who); renderFamily();
+      save('family', family); save('sessions', sessions); save('who', who); save('sizes', sizes); renderFamily();
     };
     return li;
   }));
@@ -927,9 +995,10 @@ function rename(old) {
   else {
     family[family.indexOf(old)] = n;
     if (old in levels) { levels[n] = levels[old]; delete levels[old]; save('levels', levels); }
+    if (old in sizes) { sizes[n] = sizes[old]; delete sizes[old]; save('sizes', sizes); }
   }
   skiers = [...new Set(skiers.map((x) => (x === old ? n : x)))]; save('skiers', skiers);
-  for (const s of sessions) if (s.who === old) s.who = n;
+  for (const s of sessions) { if (s.who === old) s.who = n; if (s.with === old) s.with = n; }
   if (live?.who === old) { live.who = n; save('live', live); liveCache = null; }
   if (who === old) who = n;
   if (open === old) open = n;
@@ -941,10 +1010,10 @@ $('send').onclick = () => {
   const anonymous = family.find((n) => n === 'Me' || n === 'Moi');
   if (anonymous && (live?.who === anonymous || sessions.some((x) => x.who === anonymous)) && !rename(anonymous)) return;
   // what was recorded on this phone in the last ten days, and the day being skied now
-  const recent = sessions.filter((x) => x.pts?.length && x.start > Date.now() - 10 * 864e5);
+  const recent = sessions.filter((x) => (x.pts?.length || x.with) && x.start > Date.now() - 10 * 864e5);
   const list = [...recent, ...(live ? [liveRecord()] : [])].slice(-40);
   if (!list.length) { $('mergeMsg').textContent = t('nothingToSend'); return; }
-  share(t('shareScores', { code: exportCode(list) }), $('send'));
+  share(t('shareScores', { code: exportCode(list, sizes) }), $('send'));
 };
 $('mergeForm').onsubmit = (e) => {
   e.preventDefault();
@@ -972,7 +1041,12 @@ window.addEventListener('appinstalled', () => { $('install').hidden = true; });
 
 /* ---------- first launch ---------- */
 const unnamed = () => family.length === 1 && (family[0] === 'Me' || family[0] === 'Moi') && !sessions.length;
-function renderHello() { $('hello').hidden = !!live || load('onboarded', false) || !unnamed(); }
+function renderHello() {
+  $('hello').hidden = !!live || load('onboarded', false) || !unnamed();
+  $('fairStart').hidden = !!live || !load('askSizes', false) || family.length < 2;
+  if (!$('fairStart').hidden) sizeRows($('fairStartRows'));
+}
+$('fairDone').onclick = () => { save('askSizes', false); renderHello(); };
 $('hello').onsubmit = (e) => {
   e.preventDefault();
   const me = $('helloMe').value.trim().slice(0, 20);
@@ -981,8 +1055,9 @@ $('hello').onsubmit = (e) => {
   if (me !== family[0] && family[0] in levels) { levels[me] = levels[family[0]]; delete levels[family[0]]; save('levels', levels); }
   family = [...new Set([me, ...others])];
   who = me; skiers = [me];
-  save('family', family); save('who', who); save('skiers', skiers); save('onboarded', true);
+  save('family', family); save('who', who); save('skiers', skiers); save('onboarded', true); save('askSizes', others.length > 0);
   renderAll();
+  document.querySelector('main').scrollTop = 0;
 };
 $('helloSkip').onclick = () => { save('onboarded', true); renderHello(); };
 
