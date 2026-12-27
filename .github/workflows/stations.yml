@@ -1,0 +1,16 @@
+# Runs the route finder on real station maps. Informative only: it never blocks the app.
+name: Real stations check
+on:
+  workflow_dispatch:
+  push:
+    paths: ['js/station.js', 'js/route.js', 'js/slopes.js', 'tests/stations.mjs', '.github/workflows/stations.yml']
+jobs:
+  stations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/stations.mjs
