@@ -31,7 +31,7 @@ Download [ski-quest.apk](https://github.com/arthurlemaitre48-hue/family-ski-ques
 - Some phones stop background apps to save battery. Use **Let it run all day** in the app before the first day.
 
 ## Data
-Maps and slopes © OpenStreetMap contributors (ODbL). Weather and elevation by Open-Meteo (CC BY 4.0). Leaflet (BSD-2). Barlow font (OFL).
+Maps and slopes © OpenStreetMap contributors (ODbL). Terrain heights from Mapzen Terrain Tiles on AWS Open Data ([sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)). Weather (and backup elevation) by Open-Meteo (CC BY 4.0). Leaflet (BSD-2). Barlow font (OFL).
 
 ## Tests
 `node --test tests/*.mjs`

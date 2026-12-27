@@ -8,6 +8,8 @@ import { newSession, addFix, toRecord, liftDetector, slopeFinder } from '../js/t
 import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel } from '../js/game.js';
 import { parseFixes } from '../js/native.js';
 import { keys } from '../js/i18n.js';
+import { deflateSync } from 'node:zlib';
+import { readPng } from '../js/station.js';
 
 const way = (id, tags, pts) => ({ id, tags, geometry: pts.map(([lat, lon]) => ({ lat, lon })) });
 const resort = parseWays([
@@ -203,4 +205,15 @@ test('lifts know which ones have cabins, and slopes are found under the skis', (
   assert.deepEqual([near([45.005, 6]), near([45.005, 7]), near([45.005, 8])], [2, 1, 0]);
   const slope = slopeFinder([{ type: 'piste', name: 'Combe', diff: 2, pts: [[45, 6], [45.01, 6]] }]);
   assert.equal(slope([45.005, 6])?.name, 'Combe');
+});
+
+test('terrain pictures are read pixel by pixel', async () => {
+  // a 2x2 PNG using the "up" and "paeth" row filters
+  const chunk = (type, data) => Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), data, Buffer.alloc(4)]);
+  const head = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+  const rows = Buffer.from([2, 128, 10, 0, 128, 20, 0, /* second row */ 4, 0, 5, 0, 0, 5, 0]);
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  const { width, channels, px } = await readPng(png.buffer.slice(png.byteOffset, png.byteOffset + png.length));
+  assert.deepEqual([width, channels], [2, 3]);
+  assert.deepEqual([...px], [128, 10, 0, 128, 20, 0, 128, 15, 0, 128, 25, 0]);
 });

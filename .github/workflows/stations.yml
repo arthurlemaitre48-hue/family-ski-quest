@@ -13,4 +13,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Can a web page read the terrain tiles?
+        run: curl -sS -D - -o /dev/null -H 'Origin: https://example.com' https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2122/1465.png
       - run: node tests/stations.mjs

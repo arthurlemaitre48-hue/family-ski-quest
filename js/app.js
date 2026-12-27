@@ -34,7 +34,7 @@ const COLOR_KEYS = ['green', 'blue', 'red', 'black'];
 
 /* ---------- map ---------- */
 const map = L.map('map', { zoomControl: false }).setView([46, 7], 6);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, crossOrigin: true, attribution: '© OpenStreetMap, terrain Mapzen/AWS' }).addTo(map);
 const slopeLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map), trail = L.polyline([], { color: '#ff5a14', weight: 5 }).addTo(map);
 let meDot = null, lastPos = null;
 new ResizeObserver(() => map.invalidateSize()).observe($('mapwrap'));
