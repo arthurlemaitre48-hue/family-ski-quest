@@ -90,18 +90,18 @@ function makePicker(host) {
     }));
     presets.hidden = items.length > 0;
   };
-  const search = async () => {
+  const search = async (submitted = false) => {
     const q = input.value.trim(), mine = ++round;
     if (q.length < 2) { fill([]); message.textContent = ''; return; }
     message.textContent = t('searching');
     try {
-      const items = await searchStations(q, getLang());
+      const items = await searchStations(q, getLang(), submitted);
       if (mine !== round) return;
       fill(items); message.textContent = items.length ? '' : t('notFound');
     } catch { if (mine === round) message.textContent = t('netError'); }
   };
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 400); };
-  form.onsubmit = (e) => { e.preventDefault(); clearTimeout(timer); if (results.length) choose(results[0]); else search(); };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => search(), 400); };
+  form.onsubmit = (e) => { e.preventDefault(); clearTimeout(timer); if (results.length) choose(results[0]); else search(true); };
   host.querySelector('.nearMe').onclick = async () => {
     message.textContent = t('searching');
     let p;

@@ -32,14 +32,16 @@ function toStation(f) {
   return { name: p.name, detail: [p.state || p.county, p.country].filter(Boolean).join(', '), lat, lon, radius, resort: p.osm_value === 'winter_sports' || p.osm_value === 'piste' };
 }
 
-/** every ski area and village in OpenStreetMap, resorts first */
-export async function searchStations(q, lang = 'en') {
+/** every ski area and village in OpenStreetMap, resorts first.
+    Nominatim forbids search-as-you-type, so it is only the backup when the user presses OK. */
+export async function searchStations(q, lang = 'en', submitted = false) {
   const base = `${PHOTON}/api/?q=${encodeURIComponent(q)}&lang=${lang === 'fr' ? 'fr' : 'en'}`;
   const answers = await Promise.allSettled([
     getJson(base + '&limit=7&osm_tag=landuse:winter_sports&osm_tag=site:piste', {}, 10),
     getJson(base + '&limit=5&osm_tag=place:city&osm_tag=place:town&osm_tag=place:village&osm_tag=place:hamlet&osm_tag=place:locality', {}, 10),
   ]);
   if (answers.every((a) => a.status === 'rejected')) {
+    if (!submitted) throw answers[0].reason;
     const r = await getJson('https://nominatim.openstreetmap.org/search?format=json&limit=6&q=' + encodeURIComponent(q), {}, 15);
     return r.map((x) => ({ name: x.display_name.split(',')[0], detail: x.display_name.split(',').slice(1).join(',').trim(), lat: +x.lat, lon: +x.lon, radius: 7000, resort: false }));
   }
