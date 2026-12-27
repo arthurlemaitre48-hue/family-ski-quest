@@ -34,7 +34,7 @@ const S = {
     now: 'Now', then: 'Then {x}', arrive: 'Last part of your route', offRoute: 'You left the route', guideStop: 'Stop guiding', take: 'Take {x}', sayNext: 'Next, {x}.', sayStar: 'New star! You have {n} today.', sayKm: '{k} kilometres. Average {v} kilometres per hour.', liftWord: 'lift {x}', slopeWord: 'the {c} slope {x}', voiceOn: 'Voice is on.',
     voice: 'Voice in my earphones', hourly: 'Hour by hour', hour: 'Hour', average: 'Average', top: 'Top', myLevel: 'Level of {n}',
     apk: 'Android: get the app that keeps tracking with the screen off', bgNote: 'You can lock your phone. Tracking keeps going.', iosNote: 'On iPhone, locking pauses GPS. Use pocket mode, or import from your watch.', notifTitle: 'Ski Quest is tracking', notifText: 'Counting your kilometres',
-    typeMore: 'Type a station or village', km_: '{n} km',
+    pressOk: 'Press OK to search.',
     locate: 'Show me', expand: 'Bigger map', driving: 'Finish the session before you get in a car.', me: 'Me', language: 'Français',
   },
   fr: {
@@ -72,7 +72,7 @@ const S = {
     now: 'Maintenant', then: 'Puis {x}', arrive: 'Dernière partie du parcours', offRoute: 'Tu as quitté le parcours', guideStop: 'Arrêter le guidage', take: 'Prends {x}', sayNext: 'Ensuite, {x}.', sayStar: 'Nouvelle étoile ! Tu en as {n} aujourd’hui.', sayKm: '{k} kilomètres. Moyenne {v} kilomètres heure.', liftWord: 'la remontée {x}', slopeWord: 'la piste {c} {x}', voiceOn: 'La voix est activée.',
     voice: 'Voix dans mes écouteurs', hourly: 'Heure par heure', hour: 'Heure', average: 'Moyenne', top: 'Max', myLevel: 'Niveau de {n}',
     apk: 'Android : l’appli qui continue à compter écran éteint', bgNote: 'Tu peux verrouiller ton téléphone. Le suivi continue.', iosNote: 'Sur iPhone, verrouiller met le GPS en pause. Utilise le mode poche, ou importe depuis ta montre.', notifTitle: 'Ski Quest suit ton ski', notifText: 'Je compte tes kilomètres',
-    typeMore: 'Tape une station ou un village', km_: '{n} km',
+    pressOk: 'Appuie sur OK pour chercher.',
     locate: 'Ma position', expand: 'Agrandir la carte', driving: 'Termine la session avant de monter en voiture.', me: 'Moi', language: 'English',
   },
 };

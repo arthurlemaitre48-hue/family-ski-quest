@@ -98,7 +98,7 @@ function makePicker(host) {
       const items = await searchStations(q, getLang(), submitted);
       if (mine !== round) return;
       fill(items); message.textContent = items.length ? '' : t('notFound');
-    } catch { if (mine === round) message.textContent = t('netError'); }
+    } catch { if (mine === round) message.textContent = t(submitted ? 'netError' : 'pressOk'); }
   };
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => search(), 400); };
   form.onsubmit = (e) => { e.preventDefault(); clearTimeout(timer); if (results.length) choose(results[0]); else search(true); };
