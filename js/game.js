@@ -118,8 +118,10 @@ export function gaps(board, name) {
   const i = board.findIndex((r) => r.name === name), me = board[i];
   if (!me) return null;
   const others = board.filter((r, j) => j !== i && r.km > 0.05);
-  const ahead = others.filter((r) => score(r) > score(me)).at(-1), behind = others.find((r) => score(r) <= score(me));
   const f = (r) => r.f || 1;
+  // less than 50 m to make up is skiing together, not being ahead
+  const isAhead = (r) => (score(r) - score(me)) * f(me) >= 0.05;
+  const ahead = others.filter(isAhead).at(-1), behind = others.find((r) => !isAhead(r));
   return {
     rank: board.filter((r) => score(r) > score(me)).length + 1,
     of: others.length + 1,
@@ -190,10 +192,38 @@ export function awards(family, sessions, day, sizes = {}) {
 }
 
 const overlap = (a, b) => a.start < (b.end || b.start) && b.start < (a.end || a.start);
+/** `s` was copied from `r`. The id keeps the name of that time, so a renamed child is still found. */
+const copyOf = (s, r) => !!s.with && s.id.startsWith(`${r.id}~`);
+
+/** one person's hours count once: a real recording beats a "skied with me" copy, and one copy is enough */
+export function countOnce(sessions) {
+  const real = sessions.filter((s) => !s.with), copies = [];
+  for (const s of sessions) if (s.with && ![...real, ...copies].some((x) => x.who === s.who && overlap(x, s))) copies.push(s);
+  return sessions.filter((s) => !s.with || copies.includes(s));
+}
+
+/** what this phone may send: its own recordings and the copies made from them. A copy received from
+    someone else must not travel back, or a day deleted over there would return. */
+export function sendable(sessions) {
+  const own = sessions.filter((s) => s.pts?.length);
+  return sessions.filter((s) => s.pts?.length || own.some((r) => copyOf(s, r)));
+}
+
+/** can `name` be given these records? null: no. Otherwise whether they already have them. */
+export function withState(sessions, records, name) {
+  const mine = records.filter((r) => !r.with);
+  if (!mine.length) return null;
+  const theirs = sessions.filter((s) => s.who === name && dayOf(s.start) === dayOf(mine[0].start));
+  const others = theirs.filter((s) => !mine.some((r) => copyOf(s, r)));
+  if (others.some((s) => !s.with)) return null; // they recorded that day themselves
+  // hours that another phone already gave them are not offered again
+  const free = mine.filter((r) => !others.some((s) => overlap(s, r)));
+  return free.length ? free.every((r) => theirs.some((s) => copyOf(s, r))) : null;
+}
+
 /** a child with no phone: the day of whoever they skied with counts for them too (or no longer does) */
 export function withMe(sessions, records, name, on) {
-  const ids = new Set(records.map((r) => `${r.id}~${name}`));
-  const rest = sessions.filter((s) => !ids.has(s.id));
+  const rest = sessions.filter((s) => !(s.who === name && records.some((r) => copyOf(s, r))));
   if (!on) return rest;
   // their own recording of those hours wins; top speed belongs to whoever held the phone
   const copies = records.filter((r) => !r.with && !rest.some((s) => s.who === name && overlap(s, r))).map((r) => ({
@@ -238,8 +268,5 @@ export function importCode(code, sessions) {
     newer.delete(s.id);
     return !s.pts?.length && n.dist > s.dist ? n : s;
   });
-  // one person's hours count once: a real recording beats a "skied with me" copy, and one copy is enough
-  const all = [...kept, ...newer.values()], real = all.filter((s) => !s.with), copies = [];
-  for (const s of all) if (s.with && ![...real, ...copies].some((x) => x.who === s.who && overlap(x, s))) copies.push(s);
-  return all.filter((s) => !s.with || copies.includes(s));
+  return countOnce([...kept, ...newer.values()]);
 }

@@ -8,7 +8,7 @@ import { fmt, short, starHtml, duration, hoursTable, missionsHtml, missionText, 
 import { follow, offRoute } from './guide.js';
 import { isNative, tracker, clipboard, startTracking, speak, canSpeak, nativeShare } from './native.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from './track.js';
-import { STAR_KM, factor, starGates, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon, withMe } from './game.js';
+import { STAR_KM, factor, starGates, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon, withMe, countOnce, sendable } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const L = window.L;
@@ -683,7 +683,7 @@ function listen() {
 }
 function startSession() {
   if (!isNative && !navigator.geolocation) { stateKey = 'sNoGps'; return renderLive(); }
-  live = newSession(who); save('live', live); save('who', who); $('hello').hidden = true;
+  live = newSession(who); save('live', live); save('who', who); renderHello(); // both first-launch cards go
   stateKey = 'sGps'; spokenKm = 0; liveCache = null; homeMsg = '';
   if (guide) say(t('sayNext', { x: stepLabel(guide.steps[guide.idx]) }));
   listen(); if (!isNative) stayAwake(); renderSki(); checkBattery();
@@ -710,7 +710,7 @@ async function stopSession() {
   const record = toRecord(live), id = live.id;
   // the day is stored first: only then may the running copy and the recorder's file go
   let stored = true;
-  if (record.dist >= 0.1) { sessions = [...sessions.filter((x) => x.id !== id), record]; stored = saveSessions(); }
+  if (record.dist >= 0.1) { sessions = countOnce([...sessions.filter((x) => x.id !== id), record]); stored = saveSessions(); }
   live = null; if (stored) save('live', null); lastSpeed = 0; lastAcc = null; stateKey = 'sWait';
   guide = null; save('guide', null);
   finishing = false;
@@ -900,7 +900,7 @@ let open = null;
 function imported(text) {
   for (const s of importCode(text, [])) if (s.size && !sizes[s.who]) sizes[s.who] = s.size;
   save('sizes', sizes);
-  return importCode(text, sessions).filter((x) => x.id !== live?.id);
+  return importCode(text, live ? [...sessions, liveRecord()] : sessions).filter((x) => x.id !== live?.id);
 }
 async function readClipboard() {
   try { if (clipboard) return (await clipboard.read()).value || ''; } catch { /* try the web way */ }
@@ -943,7 +943,13 @@ function sizeRows(host) {
 }
 function setSize(name, size) {
   sizes[name] = size; save('sizes', sizes);
-  if (live?.who === name) { live.stars = starsFor(todayKm(name), size); delete live.rank; } // no cheering for a setting
+  if (live) { // no cheering for a setting
+    if (live.who === name) {
+      live.stars = starsFor(todayKm(name), size);
+      live.done = missionsFor(dayOf(Date.now()), todayStats(name), size).filter((m) => m.done).map((m) => m.id);
+    }
+    delete live.rank;
+  }
   renderFamily(); renderHello(); renderSki();
 }
 function renderFamily() {
@@ -1010,10 +1016,11 @@ function rename(old) {
   else {
     family[family.indexOf(old)] = n;
     if (old in levels) { levels[n] = levels[old]; delete levels[old]; save('levels', levels); }
-    if (old in sizes) { sizes[n] = sizes[old]; delete sizes[old]; save('sizes', sizes); }
   }
+  if (old in sizes) { sizes[n] ||= sizes[old]; delete sizes[old]; save('sizes', sizes); }
   skiers = [...new Set(skiers.map((x) => (x === old ? n : x)))]; save('skiers', skiers);
   for (const s of sessions) { if (s.who === old) s.who = n; if (s.with === old) s.with = n; }
+  sessions = countOnce(sessions); // two names for one child may each have had the same hours
   if (live?.who === old) { live.who = n; save('live', live); liveCache = null; }
   if (who === old) who = n;
   if (open === old) open = n;
@@ -1025,7 +1032,7 @@ $('send').onclick = () => {
   const anonymous = family.find((n) => n === 'Me' || n === 'Moi');
   if (anonymous && (live?.who === anonymous || sessions.some((x) => x.who === anonymous)) && !rename(anonymous)) return;
   // what was recorded on this phone in the last ten days, and the day being skied now
-  const recent = sessions.filter((x) => (x.pts?.length || x.with) && x.start > Date.now() - 10 * 864e5);
+  const recent = sendable(sessions).filter((x) => x.start > Date.now() - 10 * 864e5);
   const list = [...recent, ...(live ? [liveRecord()] : [])].slice(-40);
   if (!list.length) { $('mergeMsg').textContent = t('nothingToSend'); return; }
   share(t('shareScores', { code: exportCode(list, sizes) }), $('send'));

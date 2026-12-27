@@ -1,7 +1,7 @@
 // The end-of-day screen, and the small pieces it shares with the other views.
 import { esc } from './util.js';
 import { t, getLang } from './i18n.js';
-import { starsFor, factor, playerLevel, standing, dayStats, missionsFor, familyDay, familyGoal, awards, gaps, hourly, dayOf } from './game.js';
+import { starsFor, factor, playerLevel, standing, dayStats, missionsFor, familyDay, familyGoal, awards, gaps, hourly, dayOf, withState } from './game.js';
 
 const COLOR_KEYS = ['green', 'blue', 'red', 'black'];
 const HEX = ['#168a47', '#1763d6', '#d9282f', '#161a21'];
@@ -108,11 +108,10 @@ const theirDay = (name) => {
 /** whoever has no score of their own that day can be given this one */
 function withHtml(records, sessions, family, colorOf, initial) {
   // pressed only when the whole day is shared, so that a tap adds a session skied since
-  const who = records[0].who, day = dayOf(records[0].start), ids = records.filter((r) => !r.with).map((r) => r.id);
-  const chips = family.filter((n) => n !== who).map((n) => {
-    const theirs = sessions.filter((s) => s.who === n && dayOf(s.start) === day);
-    if (theirs.some((s) => !ids.some((id) => s.id === `${id}~${n}`))) return '';
-    return `<button type="button" data-with="${esc(n)}" aria-pressed="${ids.every((id) => theirs.some((s) => s.id === `${id}~${n}`))}"><span class="av" style="--c:${colorOf(n)}">${esc(initial(n))}</span>${esc(n)}</button>`;
+  const chips = family.filter((n) => n !== records[0].who).map((n) => {
+    const given = withState(sessions, records, n);
+    if (given === null) return '';
+    return `<button type="button" data-with="${esc(n)}" aria-pressed="${given}"><span class="av" style="--c:${colorOf(n)}">${esc(initial(n))}</span>${esc(n)}</button>`;
   }).join('');
   return chips ? `<h3>${esc(t('withTitle'))}</h3><p class="hint">${esc(t('withHint'))}</p><div class="chips with">${chips}</div>` : '';
 }
@@ -190,7 +189,7 @@ export function recapHtml({ records, sessions, family, colorOf, initial, me, siz
     <h3>${esc(t(today ? 'famToday' : 'famThatDay'))}</h3>
     <p class="gap">${esc(gapText(board, who, mine))}</p>
     ${familyBars(board, me || who, colorOf, initial)}
-    ${mine && !records[0].with ? withHtml(records, sessions, family, colorOf, initial) : ''}
+    ${mine ? withHtml(records, sessions, family, colorOf, initial) : ''}
     <button type="button" class="secondary wide gold" id="passAwards">${esc(t(today ? 'awardsBtn' : 'awardsPastTitle'))}</button>
     ${mine ? `<button type="button" class="primary" id="passShare">${esc(t('send'))}</button>` : ''}
     <button type="button" class="secondary wide" id="passAdd">${esc(t('addTheirs'))}</button>

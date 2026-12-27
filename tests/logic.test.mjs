@@ -6,7 +6,7 @@ import { groupSlopes, parseWish, wishColors, homeLimit, avoidedLifts, scoreSlope
 import { parseQuestion, answer } from '../js/ask.js';
 import { follow, offRoute } from '../js/guide.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from '../js/track.js';
-import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel, MISSIONS, daysWon, lastDay, familyGoal, awards, withMe, dayOf } from '../js/game.js';
+import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel, MISSIONS, daysWon, lastDay, familyGoal, awards, withMe, dayOf, countOnce, sendable, withState } from '../js/game.js';
 import { parseFixes } from '../js/native.js';
 import { gapText } from '../js/recap.js';
 import { t, keys, setLang } from '../js/i18n.js';
@@ -490,4 +490,48 @@ test('skiing side by side is a draw, not "0.0 km ahead"', () => {
   setLang('en');
   assert.equal(gapText(board, 'Mum'), 'You and Leo are level.');
   assert.equal(gapText(board, 'Leo', false), 'Leo and Mum are level.');
+});
+
+test('a few metres apart is level, never "0.0 km ahead"', () => {
+  const sessions = [skied('Mum', 12.31), skied('Papa', 12.34)];
+  const board = familyDay(['Mum', 'Papa'], sessions, DAY);
+  setLang('en');
+  assert.equal(gapText(board, 'Mum'), 'You and Papa are level.');
+  assert.equal(gapText(board, 'Papa'), 'You and Mum are level.');
+  // two sizes: Papa is 40 m ahead of what Lea's day is worth
+  const mixed = [skied('Lea', 2), skied('Papa', 10.04)];
+  const now = Date.now(), records = mixed.map((s) => ({ ...s, start: now }));
+  assert.doesNotMatch(answer(parseQuestion('am I ahead of Papa?', ['Lea', 'Papa'], 'Lea'), { family: ['Lea', 'Papa'], me: 'Lea', records, levelOf: () => 1, sizeOf: (n) => KIDS[n], now }), /(^|\s)0\.0 km/);
+});
+
+test('hours copied from another phone do not hide the afternoon skied with the child', () => {
+  const at = (h) => new Date(`2026-12-27T${h}`).getTime();
+  const am = skied('Papa', 6, { id: 'p1', end: at('12:00') }), pm = skied('Mum', 4, { id: 'm1', start: at('14:00') });
+  const sessions = importCode(exportCode(withMe([am], [am], 'Tom', true)), [pm]);
+  assert.equal(withState(sessions, [pm], 'Tom'), false);
+  const given = withMe(sessions, [pm], 'Tom', true);
+  assert.equal(withState(given, [pm], 'Tom'), true);
+  assert.equal(given.filter((s) => s.who === 'Tom').reduce((a, s) => a + s.dist, 0), 10);
+  assert.equal(withState(sessions, [am], 'Tom'), true);
+  // the same hours from the other parent: nothing left to give
+  const both = skied('Mum', 6, { id: 'm2' });
+  assert.equal(withState([...sessions, both], [both], 'Tom'), null);
+});
+
+test('a renamed child keeps their copy, and one tap still takes it away', () => {
+  const mine = skied('Papa', 6, { id: 'p1' });
+  const renamed = withMe([mine], [mine], 'Tom', true).map((s) => (s.who === 'Tom' ? { ...s, who: 'Tommy' } : s));
+  assert.equal(withState(renamed, [mine], 'Tommy'), true);
+  assert.equal(withMe(renamed, [mine], 'Tommy', false).length, 1);
+});
+
+test('two names for one child put together count the hours once', () => {
+  const merged = [skied('Papa', 6), skied('Tom', 6, { id: 'a~Tom', with: 'Papa' }), skied('Tom', 6, { id: 'm~Tommy', with: 'Mum' })];
+  assert.deepEqual(countOnce(merged).map((s) => s.who), ['Papa', 'Tom']);
+});
+
+test('a copy received from another phone is not sent back', () => {
+  const mine = skied('Mum', 4, { id: 'm1', pts: [[45, 6]] }), theirs = skied('Tom', 6, { id: 'p1~Tom', with: 'Papa', pts: [] });
+  const sessions = withMe([mine, theirs], [mine], 'Lea', true);
+  assert.deepEqual(sendable(sessions).map((s) => s.id), ['m1', 'm1~Lea']);
 });

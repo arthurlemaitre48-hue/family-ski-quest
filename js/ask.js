@@ -107,11 +107,12 @@ export function answer(q, { family, me, records, levelOf, sizeOf = () => undefin
     const [x, y] = [a, b].map((n) => dayStats(of(n)).dist);
     const unknown = [a, b].filter((n) => n !== me && !of(n).length).map((n) => t('aNoScore', { who: n }));
     if (unknown.length) return [ranking([a, b]), ...unknown].join(' ');
-    const level = Math.abs(x / f(a) - y / f(b)) < 0.05, first = x / f(a) > y / f(b);
-    if (q.when !== 'today' || x < 0.05 && y < 0.05 || level) return ranking([a, b]);
+    const first = x / f(a) > y / f(b);
     // how far the one behind still has to ski, in their own kilometres
     const [lead, chase] = first ? [a, b] : [b, a], [ahead, back] = first ? [x, y] : [y, x];
-    const k = fmt((ahead * f(chase)) / f(lead) - back), mixed = f(a) !== f(b);
+    const need = (ahead * f(chase)) / f(lead) - back;
+    if (q.when !== 'today' || x < 0.05 && y < 0.05 || need < 0.05) return ranking([a, b]);
+    const k = fmt(need), mixed = f(a) !== f(b);
     const line = a === me ? t(first ? (mixed ? 'toCatch' : 'aheadOf') : (mixed ? 'toPass' : 'behindOf'), { n: b, k })
       : mixed ? t('theyNeed', { o: chase, n: lead, k }) : t('theyAhead', { n: lead, o: chase, k });
     return line + stamp(a) + stamp(b);

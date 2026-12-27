@@ -1,4 +1,4 @@
-const VERSION = 'fsq-shell-12';
+const VERSION = 'fsq-shell-13';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/i18n.js', 'js/route.js', 'js/station.js', 'js/track.js', 'js/game.js', 'js/slopes.js', 'js/ask.js', 'js/guide.js', 'js/native.js', 'js/recap.js',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png',
   ...['400', '500', '600', '700'].map((w) => `fonts/barlow-latin-${w}-normal.woff2`),
