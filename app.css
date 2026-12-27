@@ -198,3 +198,45 @@ h3{font:700 18px Cond,sans-serif;margin-top:16px}
 .mini{display:flex;gap:10px;margin-top:6px}
 .mini button{width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 0 0 1px var(--line)}
 .mini button[aria-checked=true]{box-shadow:0 0 0 3px var(--ink)}
+
+/* today, challenges, family gap and the day recap */
+.wide{display:block;width:100%;margin-top:14px}
+.rank{font-weight:700;margin-top:4px}
+.missions,.fam,.runs,.coach{list-style:none}
+.missions li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.missions i{width:24px;height:24px;border-radius:50%;border:2px dashed #9fb0c6;display:grid;place-items:center;font-style:normal;font-weight:700}
+.missions li.done i{border:2px solid var(--ink);background:var(--sun)}
+.missions li.done span{font-weight:700}
+.missions small{color:var(--mute);font-variant-numeric:tabular-nums}
+.gap{font-weight:600;margin-bottom:8px}
+.fam li{display:grid;grid-template-columns:30px 1fr auto;column-gap:10px;align-items:center;padding:7px 0}
+.fam .av{grid-row:span 2}
+.fam li.me .who{font-weight:700}
+.fam small{color:var(--mute);font-weight:500;margin-left:4px}
+.fam b{font:800 20px/1 Cond,sans-serif}
+.fam .track{grid-column:2/4;height:7px;margin-top:4px;border-radius:4px;background:#e3edf6;overflow:hidden}
+.fam .track i{display:block;height:100%;border-radius:4px}
+.level{margin-top:14px}
+.level p b{font:italic 800 24px/1.2 Cond,sans-serif}
+.level .bar{margin-top:6px}
+.level small{color:var(--mute)}
+.level .up{display:inline-block;background:var(--sun);border-radius:20px;padding:3px 12px;font-weight:700;margin-bottom:6px}
+.pop{font-size:44px;letter-spacing:4px;color:#c3d1e0;line-height:1.1}
+.pop span{display:inline-block;animation:pop .45s cubic-bezier(.3,1.7,.5,1) both}
+.pop span.on{color:#eaa800}
+@keyframes pop{from{transform:scale(0) rotate(-60deg)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.pop span{animation:none}}
+.pass-body .primary{margin-top:12px}
+.pass-body .trio dd{font-size:28px}
+.pass-body .trio>div{border-top:1px solid var(--line)}
+.colours{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}
+.colours i,.runs .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+.runs li{display:grid;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.runs .dot{background:var(--c)}
+.runs li>span:last-child{text-align:right;font-weight:700}
+.runs small{display:block;color:var(--mute);font-weight:500}
+.runs li.extra{display:none}
+.runs.all li.extra{display:grid}
+.coach li{margin-top:6px;padding:10px 12px;border-radius:12px;background:#e3edf6}
+.got{margin-top:12px;font-size:14px;color:var(--mute)}
+.got span{display:inline-block;margin:0 0 4px 6px;padding:3px 10px;border-radius:20px;background:var(--ink);color:#fff}

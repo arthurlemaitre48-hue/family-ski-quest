@@ -3,7 +3,7 @@ name: Android app
 on:
   push:
     branches: [main]
-    paths-ignore: ['README.md', 'tests/**']
+    paths-ignore: ['README.md']
   workflow_dispatch:
 
 permissions:
@@ -59,10 +59,56 @@ jobs:
         run: |
           msg=$(grep -E -i -A3 'error|wrong|failed|exception' build.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=Build log::$msg"
+      - name: Keep the APK for the next jobs
+        run: cp android-app/android/app/build/outputs/apk/debug/app-debug.apk ski-quest.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ski-quest.apk
+
+  # a ski day on an emulated phone, with the screen off
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v5
+        with:
+          name: apk
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: node tests/android/screen-off.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: '*.png'
+          if-no-files-found: ignore
+
+  # only an APK that passed the screen-off test is published
+  publish:
+    needs: emulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: apk
       - name: Publish the APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android-app/android/app/build/outputs/apk/debug/app-debug.apk ski-quest.apk
           gh release view android >/dev/null 2>&1 || gh release create android --title "Ski Quest for Android" --notes "Open this page on the phone, download ski-quest.apk and allow the install."
           gh release upload android ski-quest.apk --clobber

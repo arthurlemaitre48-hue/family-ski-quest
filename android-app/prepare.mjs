@@ -18,10 +18,15 @@ if (step === 'web') {
   for (const dir of readdirSync(res)) if (/^drawable-(land|port)-/.test(dir)) rmSync(`${res}/${dir}`, { recursive: true });
   cpSync('res', res, { recursive: true });
   edit(`${res}/values/ic_launcher_background.xml`, /#[0-9A-Fa-f]{6}/, '#0E2340');
-  edit(`${res}/values/strings.xml`, /<\/resources>/, `    <string name="capacitor_background_geolocation_notification_channel_name">Ski tracking</string>
-    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_stat_ski</string>
-    <string name="capacitor_background_geolocation_notification_color">#FF5A14</string>
-</resources>`);
+  // our own tracker: records in a foreground service, so it keeps going with the screen off
+  cpSync('native', 'android/app/src/main/java/be/familyskiquest/app', { recursive: true });
+  const manifest = 'android/app/src/main/AndroidManifest.xml';
+  edit(manifest, /<\/application>/, `    <service android:name=".SkiTrackerService" android:exported="false" android:foregroundServiceType="location" />
+    </application>`);
+  const permissions = ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION', 'POST_NOTIFICATIONS', 'WAKE_LOCK', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'];
+  edit(manifest, /<\/manifest>/, `${permissions.map((p) => `    <uses-permission android:name="android.permission.${p}" />`).join('\n')}
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+</manifest>`);
   const gradle = 'android/app/build.gradle';
   const build = Number(process.env.BUILD_NUMBER || 1);
   edit(gradle, /versionCode \d+/, `versionCode ${build}`);

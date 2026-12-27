@@ -5,7 +5,8 @@ import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
 import { groupSlopes, parseWish, scoreSlope } from '../js/slopes.js';
 import { follow, offRoute } from '../js/guide.js';
 import { newSession, addFix, toRecord } from '../js/track.js';
-import { starsFor, standing, exportCode, importCode, hourly } from '../js/game.js';
+import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel } from '../js/game.js';
+import { parseFixes } from '../js/native.js';
 import { keys } from '../js/i18n.js';
 
 const way = (id, tags, pts) => ({ id, tags, geometry: pts.map(([lat, lon]) => ({ lat, lon })) });
@@ -69,11 +70,25 @@ test('stars, ranking and sharing between phones', () => {
 test('every English text has a French one', () => assert.deepEqual(keys(), []));
 
 test('understands a wish in French, English and Dutch', () => {
-  assert.deepEqual(parseWish('Je suis fatigué mais j’ai envie d’une rouge'), { color: 2, energy: 'tired', km: null, mood: null, moguls: null });
+  const tired = parseWish('Je suis fatigué mais j’ai envie d’une rouge');
+  assert.deepEqual([tired.color, tired.energy], [2, 'tired']);
   assert.equal(parseWish("I'm not tired, black please").energy, 'ok');
   assert.equal(parseWish('ik ben moe, een blauwe').color, 1);
   assert.equal(parseWish('10 km tranquille').km, 10);
   assert.equal(parseWish('une rouge sans bosses').moguls, 'no');
+  assert.equal(parseWish('blah blah').empty, true);
+  assert.equal(parseWish('take me down').home, true);
+  assert.equal(parseWish('fatigé, snowboard').noDrag, true);
+});
+
+test('a refused colour is never offered', () => {
+  for (const words of ['nothing with a black', 'pas de noire', 'never a black run', 'aucune noire', 'geen zwarte']) {
+    const wish = parseWish(words);
+    assert.deepEqual([wish.colors, wish.avoid], [[], [3]], words);
+  }
+  assert.deepEqual(parseWish('no red or black').avoid, [2, 3]);
+  assert.deepEqual(parseWish('not black but a red').colors, [2]);
+  assert.equal(parseWish('nothing steep').mood, 'chill');
 });
 
 test('a tired skier gets the gentle red with a cabin, not the steep moguls', () => {
@@ -105,4 +120,46 @@ test('speed by the hour adds sessions together', () => {
   const rows = hourly([{ hours: { 10: { d: 4, t: 600, max: 40 } } }, { hours: { 10: { d: 2, t: 600, max: 55 }, 11: { d: 1, t: 200, max: 30 } } }]);
   assert.deepEqual(rows[0], { h: 10, km: 6, avg: 18, max: 55 });
   assert.equal(rows.length, 2);
+});
+
+const fix = (p, alt, t, speed, more = {}) => ({ p, alt, t, speed, acc: 5, ...more });
+
+test('a poor GPS point changes nothing', () => {
+  const S = newSession('A', 0);
+  addFix(S, fix([45, 6], 2000, 1000, 8));
+  assert.equal(addFix(S, fix([45.001, 6], 1990, 2000, 30, { acc: 90 })), 'weak');
+  assert.equal(S.dist, 0);
+  assert.equal(S.max, 0);
+});
+
+test('standing still does not add kilometres, whatever the GPS wobbles', () => {
+  const S = newSession('A', 0);
+  for (let i = 0; i < 600; i++) addFix(S, fix([45 + (i % 2) * 0.00004, 6], 2000, i * 1000, 0.1));
+  assert.ok(S.dist < 0.05, `dist ${S.dist}`);
+});
+
+test('the phone recorder file is read line by line', () => {
+  const [a, b] = parseFixes('1000,45.1,6.2,4,1800,11,0.5,\nbroken\n2000,45.2,6.3,5,,,,\n');
+  assert.deepEqual(a.p, [45.1, 6.2]);
+  assert.equal(a.speed, 11);
+  assert.equal(b.alt, null);
+  assert.equal(b.speed, null);
+});
+
+test('how far behind the family, and the day challenges', () => {
+  const now = Date.now();
+  const s = (who, dist, runs) => ({ id: who, who, start: now, dist, drop: 500, runs, lifts: 2, time: 100, max: 30, pts: [] });
+  const sessions = [s('Emma', 12, 6), s('Arthur', 8, 4), s('Papa', 3, 1)];
+  const day = new Date(now).toLocaleDateString('sv');
+  const board = familyDay(['Arthur', 'Emma', 'Papa'], sessions, day);
+  assert.deepEqual(board.map((r) => r.name), ['Emma', 'Arthur', 'Papa']);
+  const g = gaps(board, 'Arthur');
+  assert.equal(g.rank, 2);
+  assert.deepEqual([g.ahead.name, g.ahead.km, g.behind.name, g.behind.km], ['Emma', 4, 'Papa', 5]);
+  const stats = dayStats([sessions[1]]);
+  const missions = missionsFor(day, stats);
+  assert.equal(missions.length, 3);
+  assert.deepEqual(missions.map((m) => m.id), missionsFor(day, dayStats([])).map((m) => m.id));
+  assert.equal(playerLevel(0).n, 1);
+  assert.equal(playerLevel(26).n, 3);
 });

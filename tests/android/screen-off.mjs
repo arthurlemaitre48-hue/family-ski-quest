@@ -1,0 +1,133 @@
+// Drives the real APK on an Android emulator: start a ski day, turn the screen off, destroy the app's window,
+// keep feeding GPS the whole time, come back, finish, and check that nothing was lost.
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+
+const PKG = 'be.familyskiquest.app';
+const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 1 << 26 }).trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+const check = (ok, what) => { results.push(`${ok ? 'PASS' : 'FAIL'} ${what}`); console.log(results.at(-1)); };
+
+let lat = 45.3, alt = 2600, skied = 0; // skied = km really moved
+const place = (knots) => {
+  adb('emu', 'geo', 'fix', '6.5800000', lat.toFixed(7), alt.toFixed(1), '9', knots);
+  adb('emu', 'sensor', 'set', 'pressure', (1013.25 * (1 - alt / 44330) ** 5.255).toFixed(2));
+};
+/** ski north for n seconds: 10 m forward and 3 m down every second */
+async function ski(n) {
+  let last = Date.now() - 1000;
+  const end = last + n * 1000;
+  while (Date.now() < end) {
+    const now = Date.now(), dt = (now - last) / 1000;
+    last = now;
+    lat += (10 * dt) / 111200; alt -= 3 * dt; skied += dt / 100;
+    place('19.4');
+    await sleep(1000);
+  }
+  place('0');
+}
+
+/** talk to the page inside the app over the WebView's debugging port */
+async function page() {
+  for (let i = 0; i < 90; i++) {
+    try {
+      adb('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${adb('shell', 'pidof', PKG)}`);
+      const target = (await (await fetch('http://127.0.0.1:9222/json')).json()).find((t) => t.type === 'page');
+      const ws = new WebSocket(target.webSocketDebuggerUrl);
+      await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+      let id = 0;
+      const waiting = new Map();
+      ws.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); };
+      const run = (expression) => new Promise((ok, no) => {
+        const n = ++id, late = setTimeout(() => no(new Error('page did not answer: ' + expression)), 30000);
+        waiting.set(n, (m) => {
+          clearTimeout(late); waiting.delete(n);
+          if (m.error || m.result.exceptionDetails) no(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description)));
+          else ok(m.result.result.value);
+        });
+        ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+      });
+      await run(`new Promise((done) => { const f = () => (document.querySelector('#go')?.onclick ? done(true) : setTimeout(f, 200)); f(); })`);
+      return run;
+    } catch (e) {
+      if (i === 89) throw e;
+      await sleep(1000);
+    }
+  }
+}
+
+const service = () => /ServiceRecord.*SkiTrackerService/.test(adb('shell', 'dumpsys', 'activity', 'services', PKG));
+const recorded = () => Number(adb('shell', `run-as ${PKG} sh -c 'cat files/track-*.csv 2>/dev/null | wc -l'`));
+const screenshot = (name) => writeFileSync(name, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
+const open = () => adb('shell', 'am', 'start', '-W', '-n', `${PKG}/.MainActivity`);
+
+async function main() {
+  adb('install', '-r', 'ski-quest.apk');
+  for (const p of ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS']) adb('shell', 'pm', 'grant', PKG, `android.permission.${p}`);
+  adb('shell', 'cmd', 'location', 'set-location-enabled', 'true');
+  place('0');
+
+  open();
+  let run = await page();
+  const day = () => run(`JSON.parse(localStorage.getItem('fsq.live'))`);
+  await run(`document.querySelector('nav button[data-view=ski]').click(); document.querySelector('#go').click()`);
+  await sleep(6000);
+  await ski(40);
+  await sleep(3000);
+  let now = await day();
+  const near = (km) => km > skied * 0.85 && km < skied * 1.1;
+  check(service(), 'the recorder service is running');
+  check(near(now?.dist), `screen on: ${now?.dist?.toFixed(2)} km counted for ${skied.toFixed(2)} km skied, ${recorded()} points on disk`);
+
+  // screen off, unplugged, battery saving
+  adb('shell', 'input', 'keyevent', '223');
+  adb('shell', 'dumpsys', 'battery', 'unplug');
+  adb('shell', 'cmd', 'deviceidle', 'force-idle', 'light');
+  const before = recorded();
+  await ski(150);
+  const during = recorded() - before;
+  check(during > 120, `screen off for 150 s: ${during} new points on disk`);
+  adb('shell', 'cmd', 'deviceidle', 'unforce');
+  adb('shell', 'dumpsys', 'battery', 'reset');
+  adb('shell', 'input', 'keyevent', '224');
+  adb('shell', 'wm', 'dismiss-keyguard');
+  await sleep(5000);
+  run = await page();
+  now = await day();
+  check(near(now?.dist), `screen back on: ${now?.dist?.toFixed(2)} km counted for ${skied.toFixed(2)} km skied, top ${Math.round(now?.max)} km/h`);
+
+  // Android throws the app's window away; the service must carry on alone
+  adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '1');
+  adb('shell', 'input', 'keyevent', '3');
+  await sleep(4000);
+  const destroyed = !/ActivityRecord.*be\.familyskiquest\.app\/\.MainActivity/.test(adb('shell', 'dumpsys', 'activity', 'activities'));
+  const alone = recorded();
+  await ski(60);
+  check(destroyed && service() && recorded() - alone > 45, `app window destroyed (${destroyed}): ${recorded() - alone} points recorded without it`);
+  adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '0');
+
+  open();
+  run = await page();
+  await sleep(8000);
+  now = await day();
+  check(near(now?.dist), `reopened: the same day carries on with ${now?.dist?.toFixed(2)} km for ${skied.toFixed(2)} km skied, ${Math.round(now?.drop)} m down`);
+  screenshot('during.png');
+
+  await run(`window.confirm = () => true; document.querySelector('#go').click()`);
+  await sleep(8000);
+  const end = await run(`({ open: document.querySelector('#sheet').open, text: document.querySelector('#sheet').innerText, saved: JSON.parse(localStorage.getItem('fsq.sessions') || '[]'), live: localStorage.getItem('fsq.live') })`);
+  check(end.open && end.saved.length === 1 && end.live === 'null', `finished: recap on screen, day saved with ${end.saved[0]?.dist} km`);
+  check(!service() && recorded() === 0, 'recorder stopped and its file removed');
+  screenshot('recap.png');
+  console.log(end.text);
+}
+
+try { await main(); }
+catch (e) {
+  check(false, `crashed: ${e.message}`);
+  try { console.log(adb('logcat', '-d', '-t', '300', '*:E')); results.push(adb('logcat', '-d', '-t', '40', 'AndroidRuntime:E', '*:S')); } catch { /* no device */ }
+}
+const failed = results.some((r) => r.startsWith('FAIL'));
+console.log(`::${failed ? 'error' : 'notice'} title=Screen-off test on Android::${results.join('\n').replace(/%/g, '%25').replace(/\n/g, '%0A')}`);
+process.exit(failed ? 1 : 0);

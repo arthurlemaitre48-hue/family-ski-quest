@@ -80,16 +80,22 @@
     </div>
     <div class="speedo"><b id="speed">0</b><span data-i18n="kmh"></span></div>
     <p id="state" class="state" role="status"></p>
+    <p id="since" class="hint center"></p>
     <dl class="trio">
       <div><dd id="liveKm">0.0</dd><dt data-i18n="km"></dt></div>
       <div><dd id="liveRuns">0</dd><dt data-i18n="runs"></dt></div>
       <div><dd id="liveDrop">0</dd><dt data-i18n="descent"></dt></div>
+      <div><dd id="liveTop">0</dd><dt data-i18n="max"></dt></div>
     </dl>
     <button id="go" class="primary"></button>
     <button id="pocketBtn" class="secondary" data-i18n="pocket" hidden></button>
+    <button id="battery" class="secondary wide" data-i18n="battery" hidden></button>
+    <button id="home" class="secondary wide" data-i18n="home" hidden></button>
     <label class="switch"><input type="checkbox" id="voice"><span data-i18n="voice"></span></label>
     <div id="myRun"></div>
     <p id="toStar" class="center"></p>
+    <p id="rank" class="center rank"></p>
+    <div id="missions"></div>
     <div id="hoursToday"></div>
     <p id="lockNote" class="hint center"></p>
     <a id="apk" class="link block" href="https://github.com/arthurlemaitre48-hue/family-ski-quest/releases/download/android/ski-quest.apk" data-i18n="apk" hidden></a>
@@ -100,6 +106,7 @@
     <header class="row"><h1 data-i18n="today"></h1><button id="lang" class="link" data-i18n="language"></button></header>
     <div id="familyRun"></div>
     <p class="hint" data-i18n="rules"></p>
+    <div id="famToday"></div>
     <h2 data-i18n="ranking"></h2>
     <ol id="board"></ol>
     <form id="addForm" class="inline"><input id="name" maxlength="20" autocomplete="off" data-i18n-ph="addPh"><button class="secondary" data-i18n="add"></button></form>

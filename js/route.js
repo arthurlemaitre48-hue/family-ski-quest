@@ -289,3 +289,23 @@ function describe(G, start, r, level) {
     minutes: Math.round(liftMin + (r.skied / [12, 14, 19, 24][Math.min(level, 3)]) * 60),
   };
 }
+
+/** the way down from where you stand to `base` (a lift bottom near the village), staying within your level if possible */
+export function routeDown(G, position, base, level) {
+  for (let max = effectiveLevel(G, level); max <= 3; max++) {
+    const home = homeTree(G, base, allows(G, max));
+    let from = -1, near = 0.2;
+    G.nodes.forEach((n, i) => {
+      if (!(home.dist[i] < Infinity)) return;
+      const d = km(position, n);
+      if (d < near) { near = d; from = i; }
+    });
+    if (from < 0) continue;
+    if (from === base || km(position, G.nodes[base]) < 0.15) return { there: true };
+    const path = [];
+    for (let at = from; at !== base; at = home.next[at].to) path.push(home.next[at]);
+    const skied = path.reduce((a, e) => a + (G.ways[e.way]?.type === 'piste' ? e.len : 0), 0);
+    return { route: describe(G, from, { path, skied }, max), level: max };
+  }
+  return null;
+}
