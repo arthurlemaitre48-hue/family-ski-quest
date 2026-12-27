@@ -12,6 +12,28 @@ let seed = 7;
 const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const COLORS = ['green', 'blue', 'red', 'black'];
 
+/** why are slopes out of reach: no way up to them, or no way back, and how big is the hole in the map */
+function why(G, slopes, start) {
+  const ok = (e) => e.way < 0 || G.ways[e.way].type === 'lift' || G.ways[e.way].diff <= 2;
+  const flood = (edges, end) => {
+    const seen = new Set([start.node]), stack = [start.node];
+    while (stack.length) for (const e of edges[stack.pop()]) if (ok(e) && !seen.has(e[end])) { seen.add(e[end]); stack.push(e[end]); }
+    return seen;
+  };
+  const from = flood(G.out, 'to'), home = flood(G.inn, 'from');
+  const hole = (node, set) => Math.round(Math.min(...[...set].map((n) => km(G.nodes[n], G.nodes[node]))) * 1000);
+  const bins = {};
+  for (const x of slopes) {
+    const first = G.wayNodes[x.ways[0]][0], last = G.wayNodes[x.ways.at(-1)].at(-1);
+    for (const [kind, node, set] of [['no way up', first, from], ['no way back', last, home]]) {
+      if (set.has(node)) continue;
+      const m = hole(node, set), size = m < 60 ? '<60m' : m < 120 ? '60-120m' : m < 250 ? '120-250m' : '>250m';
+      bins[`${kind}, gap ${size}`] = (bins[`${kind}, gap ${size}`] || 0) + 1;
+    }
+  }
+  console.log('out of reach:', JSON.stringify(bins));
+}
+
 const list = PRESETS.filter(([n]) => ['Val Thorens', 'Les 2 Alpes', 'Avoriaz', 'Zermatt', 'Ischgl'].includes(n)).map(([name, lat, lon]) => ({ name, lat, lon }));
 for (const q of ['La Bresse', 'Baraque de Fraiture']) {
   try {
@@ -45,6 +67,7 @@ for (const s of list) {
         if (n > best) { best = n; at = start.name; }
       }
       const routes = starts.map((st) => findRoutes(G, st.node, { level, mood: 'explore', target: 15, trials: 120, rng })[0]).filter(Boolean).sort((a, b) => b.skiKm - a.skiKm);
+      if (level === 2) why(G, wanted, starts.find((x) => x.name === at) || starts[0]);
       console.log(`level ${COLORS[level]}: ${best}/${wanted.length} slopes reachable (from ${at}); routes from ${routes.length}/${starts.length} starts, longest ${routes[0]?.skiKm?.toFixed(1) ?? '-'} km; ${Date.now() - t} ms`);
     }
     const high = slopes.filter((x) => x.diff === 2 && x.len >= 0.5).slice(0, 8);
