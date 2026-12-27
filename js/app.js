@@ -22,7 +22,7 @@ let station = load('station', null), graph = null, nearLift = () => false, route
 let family = load('family', null) || [t('me')];
 let sessions = load('sessions', []);
 let live = load('live', null), tracking = null, wake = null, lastSpeed = 0, lastAcc = null, stateKey = 'sWait', lastSave = 0, lastFixAt = 0;
-let slopeAt = () => null, stationReady = Promise.resolve(), finishing = false, checkedAt = 0, noteAt = 0, detectedAt = 0, liveCache = null, restricted = false, homeMsg = '';
+let drawnAt = 0, drawnFor = '', slopeAt = () => null, stationReady = Promise.resolve(), finishing = false, checkedAt = 0, noteAt = 0, detectedAt = 0, liveCache = null, restricted = false, homeMsg = '';
 let who = live?.who || load('who', family[0]);
 if (!family.includes(who)) who = family[0];
 let levels = load('levels', {}), skiers = load('skiers', [who]), override = null;
@@ -501,6 +501,7 @@ function renderSki() {
   $('apk').hidden = isNative || !android;
   $('voice').checked = voice; $('voice').parentElement.hidden = !canSpeak;
   renderGuide();
+  drawnAt = 0; // something was asked for: draw everything now
   renderLive();
 }
 function renderLive() {
@@ -517,6 +518,8 @@ function renderLive() {
   const g = gaps(familyNow(), who), short = gapShort();
   $('rank').textContent = short ? `${t('rank', { n: g.rank, m: g.of })}: ${short}` : '';
   if (document.body.dataset.view !== 'ski') return;
+  if (Date.now() - drawnAt < 4000 && drawnFor === who + (live?.id || '') + getLang()) return; // the slower parts
+  drawnAt = Date.now(); drawnFor = who + (live?.id || '') + getLang();
   const stats = todayStats(who);
   $('missions').innerHTML = `<h3>${esc(t('challenges'))}</h3>${missionsHtml(missionsFor(dayOf(Date.now()), stats))}`;
   $('hoursToday').innerHTML = hoursTable(stats.hours);
@@ -587,7 +590,8 @@ function onFixes(fixes, offset) {
 
   if (document.hidden) return; // screen off: keep counting, draw later
   showMe(fix.p);
-  if (document.body.dataset.view === 'ski' && !document.body.classList.contains('big')) map.setView(fix.p, Math.max(map.getZoom(), 14), { animate: false });
+  const centre = map.getCenter(); // redrawing a whole ski area every second would eat the battery
+  if (document.body.dataset.view === 'ski' && !document.body.classList.contains('big') && (map.getZoom() < 14 || km(fix.p, [centre.lat, centre.lng]) > 0.12)) map.setView(fix.p, Math.max(map.getZoom(), 14), { animate: false });
   renderGuide(off);
   renderLive();
 }

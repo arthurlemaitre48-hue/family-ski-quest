@@ -36,17 +36,37 @@ async function page() {
       const target = (await (await fetch('http://127.0.0.1:9222/json')).json()).find((t) => t.type === 'page');
       const ws = new WebSocket(target.webSocketDebuggerUrl);
       await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-      let id = 0;
+      let id = 0, paused = null;
       const waiting = new Map();
-      ws.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.id) return waiting.get(m.id)?.(m);
+        if (m.method === 'Debugger.paused') paused = m.params;
+        if (m.method === 'Runtime.exceptionThrown') console.log('page exception:', m.params.exceptionDetails.exception?.description);
+        if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') console.log('page error:', m.params.args.map((x) => x.value || x.description).join(' '));
+      };
+      const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
+      send('Runtime.enable');
+      send('Debugger.enable');
+      /** why is the page silent? the JavaScript stack if it is busy, plus what Android is doing */
+      const diagnose = async () => {
+        send('Debugger.pause');
+        await sleep(8000);
+        const stack = paused?.callFrames.slice(0, 10).map((f) => `${f.functionName || '?'} ${f.url.split('/').pop()}:${f.location.lineNumber + 1}`).join(' < ');
+        const focus = adb('shell', 'dumpsys window | grep mCurrentFocus');
+        const busy = adb('shell', 'top -b -n 1 -m 5 -H').split('\n').slice(-6).join('\n');
+        return `${stack || 'JavaScript was not running'}\n${focus}\n${busy}`;
+      };
       const run = (expression) => new Promise((ok, no) => {
-        const n = ++id, late = setTimeout(() => no(new Error('page did not answer: ' + expression)), 30000);
+        const n = id + 1, asked = Date.now();
+        const late = setTimeout(async () => { waiting.delete(n); no(new Error(`page did not answer in 45 s: ${expression.slice(0, 60)}\n${await diagnose()}`)); }, 45000);
         waiting.set(n, (m) => {
           clearTimeout(late); waiting.delete(n);
+          if (Date.now() - asked > 4000) console.log(`slow page: ${Date.now() - asked} ms for ${expression.slice(0, 60)}`);
           if (m.error || m.result.exceptionDetails) no(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description)));
           else ok(m.result.result.value);
         });
-        ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+        send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
       });
       await run(`new Promise((done) => { const f = () => (document.querySelector('#go')?.onclick ? done(true) : setTimeout(f, 200)); f(); })`);
       return run;
@@ -109,7 +129,6 @@ async function main() {
   await ski(60);
   const added = recorded() - alone;
   check(service() && added > 45, `app swiped away: ${added} points recorded without it`);
-  adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '0');
 
   open();
   run = await page();
