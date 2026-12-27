@@ -98,18 +98,21 @@ async function main() {
   check(near(now?.dist), `screen back on: ${now?.dist?.toFixed(2)} km counted for ${skied.toFixed(2)} km skied, top ${Math.round(now?.max)} km/h`);
 
   // Android throws the app's window away; the service must carry on alone
+  // (a marker in the page tells us afterwards whether it really was thrown away)
+  await run(`window.__sameWindow = true`);
   adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '1');
   adb('shell', 'input', 'keyevent', '3');
   await sleep(4000);
-  const destroyed = !/ActivityRecord.*be\.familyskiquest\.app\/\.MainActivity/.test(adb('shell', 'dumpsys', 'activity', 'activities'));
   const alone = recorded();
   await ski(60);
-  check(destroyed && service() && recorded() - alone > 45, `app window destroyed (${destroyed}): ${recorded() - alone} points recorded without it`);
+  const added = recorded() - alone;
+  check(service() && added > 45, `app in the background with its window closed: ${added} points recorded`);
   adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '0');
 
   open();
   run = await page();
   await sleep(8000);
+  check(await run(`window.__sameWindow === undefined`), 'Android really had thrown the window away, and the app started afresh');
   now = await day();
   check(near(now?.dist), `reopened: the same day carries on with ${now?.dist?.toFixed(2)} km for ${skied.toFixed(2)} km skied, ${Math.round(now?.drop)} m down`);
   screenshot('during.png');
