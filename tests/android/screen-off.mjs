@@ -97,22 +97,24 @@ async function main() {
   now = await day();
   check(near(now?.dist), `screen back on: ${now?.dist?.toFixed(2)} km counted for ${skied.toFixed(2)} km skied, top ${Math.round(now?.max)} km/h`);
 
-  // Android throws the app's window away; the service must carry on alone
+  // the app is swiped away from the recent apps; the service must carry on alone
   // (a marker in the page tells us afterwards whether it really was thrown away)
   await run(`window.__sameWindow = true`);
-  adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '1');
   adb('shell', 'input', 'keyevent', '3');
+  await sleep(2000);
+  const task = adb('shell', 'am', 'stack', 'list').match(/taskId=(\d+): be\.familyskiquest\.app\//)?.[1];
+  adb('shell', 'am', 'stack', 'remove', task);
   await sleep(4000);
   const alone = recorded();
   await ski(60);
   const added = recorded() - alone;
-  check(service() && added > 45, `app in the background with its window closed: ${added} points recorded`);
+  check(service() && added > 45, `app swiped away: ${added} points recorded without it`);
   adb('shell', 'settings', 'put', 'global', 'always_finish_activities', '0');
 
   open();
   run = await page();
   await sleep(8000);
-  check(await run(`window.__sameWindow === undefined`), 'Android really had thrown the window away, and the app started afresh');
+  check(await run(`window.__sameWindow === undefined`), 'the app really had been closed, and started afresh');
   now = await day();
   check(near(now?.dist), `reopened: the same day carries on with ${now?.dist?.toFixed(2)} km for ${skied.toFixed(2)} km skied, ${Math.round(now?.drop)} m down`);
   screenshot('during.png');

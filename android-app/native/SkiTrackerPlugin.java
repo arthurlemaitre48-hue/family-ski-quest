@@ -35,6 +35,12 @@ public class SkiTrackerPlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnDestroy() {
+        SkiTrackerService.onFix = null; // the window is gone, the service carries on without it
+        super.handleOnDestroy();
+    }
+
+    @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         if (isFinish(intent)) notifyListeners("finish", new JSObject(), true);
