@@ -171,14 +171,15 @@ function startTree(G, start, allowed) {
   return { dist, prev };
 }
 
-const allows = (G, max) => (e) => e.way < 0 || G.ways[e.way].type === 'lift' || G.ways[e.way].diff <= max;
+/** `skip`: kinds of lift the skier does not want to take */
+const allows = (G, max, skip) => (e) => e.way < 0 || (G.ways[e.way].type === 'lift' ? !skip?.test(G.ways[e.way].kind) : G.ways[e.way].diff <= max);
 
 /** builds "ride up there, ski that slope, come back" routes from one start */
-export function slopeRouter(G, start, level) {
+export function slopeRouter(G, start, level, skip) {
   const trees = new Map();
   return (slope) => {
     const max = Math.max(effectiveLevel(G, level), slope.diff);
-    if (!trees.has(max)) trees.set(max, { from: startTree(G, start, allows(G, max)), home: homeTree(G, start, allows(G, max)) });
+    if (!trees.has(max)) trees.set(max, { from: startTree(G, start, allows(G, max, skip)), home: homeTree(G, start, allows(G, max, skip)) });
     const { from, home } = trees.get(max);
     const own = [];
     for (const wi of slope.ways) {
@@ -211,9 +212,9 @@ export function slopeRouter(G, start, level) {
 export const effectiveLevel = (G, level) => (level === 0 && !G.hasGreen ? 1 : level);
 
 /** Loops from `start`, best first. mood: chill | fast | explore. target in km of skiing. */
-export function findRoutes(G, start, { level, mood, target, trials = 350, rng = Math.random }) {
+export function findRoutes(G, start, { level, mood, target, trials = 350, rng = Math.random, skip }) {
   const max = effectiveLevel(G, level);
-  const allowed = allows(G, max);
+  const allowed = allows(G, max, skip);
   const home = homeTree(G, start, allowed);
   const found = new Map();
 

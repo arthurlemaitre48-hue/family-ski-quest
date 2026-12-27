@@ -1,5 +1,5 @@
-const VERSION = 'fsq-shell-9';
-const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/i18n.js', 'js/route.js', 'js/station.js', 'js/track.js', 'js/game.js', 'js/slopes.js', 'js/guide.js', 'js/native.js', 'js/recap.js',
+const VERSION = 'fsq-shell-10';
+const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/i18n.js', 'js/route.js', 'js/station.js', 'js/track.js', 'js/game.js', 'js/slopes.js', 'js/ask.js', 'js/guide.js', 'js/native.js', 'js/recap.js',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png',
   ...['400', '500', '600', '700'].map((w) => `fonts/barlow-latin-${w}-normal.woff2`),
   ...['700-normal', '800-normal', '700-italic', '800-italic'].map((w) => `fonts/barlow-condensed-latin-${w}.woff2`)];

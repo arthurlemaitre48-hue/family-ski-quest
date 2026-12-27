@@ -27,7 +27,7 @@ Download [ski-quest.apk](https://github.com/arthurlemaitre48-hue/family-ski-ques
 - Steepness is estimated from terrain data. It can be off on short or narrow slopes.
 - Routes come from OpenStreetMap. It does not know which slopes are open or safe today. Follow the station's signs.
 - Scores stay on your phone. To compare, each person sends their day as a message and the others paste it in.
-- The assistant follows fixed rules for French, English and Dutch phrases. It is not a chatbot.
+- The assistant follows fixed rules for French, English and Dutch phrases. It is not a chatbot. It also answers simple questions about your day ("how far did I ski?", "qui gagne ?"), in the app's language.
 - Some phones stop background apps to save battery. Use **Let it run all day** in the app before the first day.
 
 ## Data

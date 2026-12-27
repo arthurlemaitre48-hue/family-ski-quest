@@ -2,13 +2,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
-import { groupSlopes, parseWish, scoreSlope } from '../js/slopes.js';
+import { groupSlopes, parseWish, wishColors, homeLimit, avoidedLifts, scoreSlope } from '../js/slopes.js';
+import { parseQuestion, answer } from '../js/ask.js';
 import { follow, offRoute } from '../js/guide.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from '../js/track.js';
 import { starsFor, standing, exportCode, importCode, hourly, dayStats, missionsFor, familyDay, gaps, playerLevel } from '../js/game.js';
 import { parseFixes } from '../js/native.js';
-import { keys } from '../js/i18n.js';
+import { t, keys, setLang } from '../js/i18n.js';
 import { deflateSync } from 'node:zlib';
+import { readFileSync, readdirSync } from 'node:fs';
 import { readPng } from '../js/station.js';
 
 const way = (id, tags, pts) => ({ id, tags, geometry: pts.map(([lat, lon]) => ({ lat, lon })) });
@@ -227,4 +229,140 @@ test('a descent with a poor GPS signal and no barometer still counts', () => {
   go(30, 5);
   go(220, 28); // trees, a pocket: 2.5 km in all
   assert.ok(S.dist > 2.2, `counted only ${S.dist} km of 2.5`);
+});
+
+/** nothing offered at all is fine too: the app then says it did not understand */
+const offered = (words, level = 3, green = true) => {
+  const wish = parseWish(words);
+  return wish.empty ? [] : wishColors(wish, level, green);
+};
+
+test('a refusal or a worry never leads anywhere harder', () => {
+  const cases = {
+    0: ['I’m new to skiing', 'never skied before', 'je débute', 'j’ai jamais skié', 'première fois', 'ik ben een beginner', 'ma sœur débute'],
+    1: ['pas de rouge', 'I can’t ski reds', 'too tired for a red', 'something easier than red', 'a blue instead of a red', 'no red and black runs', 'pas de rouge et de noire', 'ni rouge ni noire',
+      'je sais pas skier sur du rouge', 'pas plus dur que bleu', 'nothing harder than blue', 'liever blauw dan rood', 'ik kan niet op rood', 'rood niet', 'les rouges ça me fait flipper',
+      'less steep', 'pas trop difficile', 'not too hard', 'je n’aime pas la vitesse', 'I have no energy', 'pas en forme', 'on est crevés', 'ik ben kapot',
+      'avec bonpapa et bonne-maman', 'ma fille a 6 ans', 'met oma en opa', 'the kids want a challenge', 'iets makkelijks'],
+    2: ['pas de noire', 'I can’t do black', 'black is too hard for me', 'j’ai peur des noires', 'la noire me fait peur', 'j’ai jamais fait de noire', 'I’ve never done a black', 'black? no thanks',
+      'évite les noires', 'no way I’m doing a black', 'I’ll pass on the black', 'la noire, très peu pour moi', 'the black was too icy', 'zwart wil ik niet', 'ik ben bang voor zwart', 'the black nearly killed me', 'keep me off the blacks'],
+  };
+  for (const [max, list] of Object.entries(cases)) {
+    for (const words of list) assert.ok(offered(words).every((c) => c <= +max), `${words}: ${offered(words)}`);
+  }
+});
+
+test('a colour that was asked for is still offered', () => {
+  const cases = { 'non, une rouge': [2], 'no, red please': [2], 'why not a black?': [3], 'why don’t we try a red?': [2], 'not black but a red': [2], 'j’ai pas peur, une noire': [3],
+    'no drag lift, black': [3], 'pas de bosses, une rouge': [2], 'red or black': [2, 3], 'une rouge et une noire': [2, 3], 'I’m not a beginner, black': [3], 'no kids today, a black': [3],
+    'j’ai fini la noire, une rouge': [2, 3], 'une bleue au lieu de la rouge': [1], 'nothing but blues': [1] };
+  for (const [words, colors] of Object.entries(cases)) assert.deepEqual(parseWish(words).colors, colors, words);
+});
+
+test('kids and beginners get the easy ones, whoever holds the phone', () => {
+  assert.deepEqual(offered('with the kids'), [0, 1]);
+  assert.deepEqual(offered('avec les petits', 0), [0]);
+  assert.deepEqual(offered('tired', 0, false), [0, 1]); // no green at this station, so blue
+  assert.deepEqual(offered('short', 0, false), [1]);
+  assert.deepEqual(offered('I’m a beginner'), [0]);
+  assert.deepEqual(offered('something hard', 2), [2]);
+});
+
+test('lifts, distance and going home are understood', () => {
+  for (const words of ['no t-bars', 'pas de tire-fesse', 'je déteste les téléskis', 'geen sleeplift']) assert.equal(parseWish(words).noDrag, true, words);
+  for (const words of ['no chairlift', 'j’ai peur du télésiège']) assert.equal(parseWish(words).noChair, true, words);
+  for (const words of ['take us home', 'on rentre', 'tu peux me ramener ?', 'ik wil naar huis']) assert.equal(parseWish(words).home, true, words);
+  for (const words of ['I want to go down a black', 'I don’t want to go home yet', 'je veux pas rentrer']) assert.equal(parseWish(words).home, false, words);
+  assert.equal(parseWish('2,5 km').km, 2);
+  assert.equal(parseWish('50 km/h').km, null);
+  assert.equal(parseWish('j’ai fait 20 km, je suis crevé').km, null);
+  assert.equal(homeLimit(parseWish('take me down')), null);
+  assert.equal(homeLimit(parseWish('take me down, no black')), 2);
+  assert.equal(homeLimit(parseWish('ramène les enfants')), 1);
+});
+
+test('the quick buttons are understood in both languages', () => {
+  for (const lang of ['en', 'fr']) {
+    setLang(lang);
+    assert.equal(parseWish(t('qTired')).energy, 'tired');
+    assert.equal(parseWish(t('qFresh')).energy, 'fresh');
+    assert.equal(parseWish(t('qKids')).gentle, true);
+    assert.equal(parseWish(t('qDown')).home, true);
+    for (const key of ['qTired', 'qFresh', 'qKids', 'qDown']) assert.equal(parseQuestion(t(key)), null);
+  }
+  setLang('en');
+});
+
+test('a refused lift is routed around', () => {
+  const G = buildGraph(resort), red = groupSlopes(resort).find((s) => s.diff === 3), start = G.lifts[0].node;
+  const skip = avoidedLifts(parseWish('no chairlift'));
+  assert.equal(slopeRouter(G, start, 3, skip)(red), null); // the only way up is the chair
+  assert.equal(findRoutes(G, start, { level: 3, mood: 'chill', target: 5, skip }).length, 0);
+  assert.ok(slopeRouter(G, start, 3, avoidedLifts(parseWish('no drag lift')))(red));
+  assert.equal(avoidedLifts(parseWish('a red')), null);
+});
+
+const FAMILY = ['Arthur', 'Emma', 'Papa'];
+
+test('a question about the day is not a wish, and a wish is not a question', () => {
+  const cases = { 'how far did I ski?': 'km', 'combien de km j’ai fait ?': 'km', 'have I done 10 km?': 'km', 'qui gagne ?': 'rank', 'am I ahead of Emma?': 'versus', 'my top speed?': 'speed',
+    'combien pour la prochaine étoile ?': 'star', 'what level am I?': 'level', 'how many runs?': 'runs', 'combien de rouges j’ai fait ?': 'color', 'who is the fastest?': 'race',
+    'is Emma’s top speed better than mine?': 'race', 'vitesse ?': 'speed', 'how many red slopes are there?': 'unknown', 'is the red open?': 'unknown', 'I want to know how far I skied': 'km', 'what time does the last run close?': 'unknown' };
+  for (const [words, topic] of Object.entries(cases)) assert.equal(parseQuestion(words, FAMILY, 'Arthur')?.topic, topic, words);
+  for (const words of ['10 km', 'can we do 10 km?', 'can you find me a red?', 'what about a black?', 'quelle piste pour mon niveau ?', 'a slope at my level', 'une rouge avec Emma',
+    'I’m more tired than Emma', 'I love speed', 'give me speed', 'max blue', 'one more run', 'quand même une noire', 'take me down']) {
+    assert.equal(parseQuestion(words, [...FAMILY, 'Max'], 'Arthur'), null, words);
+  }
+});
+
+test('answers come from the day’s numbers, in the app language', () => {
+  const now = new Date(2026, 1, 10, 15).getTime(), day = 864e5;
+  const rec = (who, start, more) => ({ id: who + start, who, start, end: start, dist: 0, drop: 0, runs: 0, lifts: 0, time: 0, max: 0, colors: {}, pts: [[45, 6]], ...more });
+  const records = [rec('Arthur', now, { dist: 8, runs: 1, max: 52, time: 1800, colors: { 2: 3.2 } }), rec('Emma', now, { dist: 11.3 }), rec('Emma', now - day, { dist: 4 })];
+  const ask = (words, list = records) => answer(parseQuestion(words, FAMILY, 'Arthur'), { family: FAMILY, me: 'Arthur', records: list, levelOf: () => 1, now });
+  setLang('en');
+  assert.equal(ask('how far did I ski?'), 'Today: 8.0 km.');
+  assert.equal(ask('who is winning?'), 'Today: 1. Emma 11.3 km, 2. you 8.0 km.');
+  assert.equal(ask('am I ahead of Emma?'), 'Emma is 3.3 km ahead of you.');
+  assert.equal(ask('am I ahead of Papa?'), 'Today: 1. you 8.0 km. Papa: no score on this phone.');
+  assert.equal(ask('my top speed?'), 'Today: top speed 52 km/h.');
+  assert.equal(ask('next star?'), 'Today: 1/5 stars, 2.0 km to the next one.');
+  assert.equal(ask('how many runs?'), 'Today: 1 run.');
+  assert.equal(ask('how far did Emma ski yesterday?'), 'Emma, yesterday: 4.0 km.');
+  assert.equal(ask('how far did we ski?'), 'Today: 19.3 km for the family, 8.0 km for you.');
+  assert.match(ask('what level am I?'), /^Level 1, Snow rookie\. 2\.0 km to level 2\. Slope colour: blue\.$/);
+  assert.equal(ask('how far did I ski this week?'), t('aPeriod'));
+  // nothing recorded
+  assert.equal(ask('how far did I ski?', []), 'Today: nothing recorded.');
+  assert.equal(ask('my top speed?', []), 'Today: nothing recorded.');
+  assert.equal(ask('who is winning?', []), 'Today: nothing recorded.');
+  assert.equal(ask('am I ahead of Emma?', []), 'Today: nothing recorded. Emma: no score on this phone.');
+  assert.equal(ask('next star?', []), 'Today: 0/5 stars, 5.0 km to the next one.');
+  assert.equal(ask('what level is Emma?', []), 'Emma: no score on this phone.');
+  setLang('fr');
+  assert.equal(ask('combien de km j’ai fait ?'), 'Aujourd’hui : 8,0 km.');
+  assert.equal(ask('suis-je devant Emma ?'), 'Emma a 3,3 km d’avance sur toi.');
+  assert.equal(ask('combien de rouges j’ai fait ?'), 'Aujourd’hui : 3,2 km sur piste rouge.');
+  assert.equal(ask('combien de km en tout ?'), 'En tout : 8,0 km.');
+  setLang('en');
+});
+
+test('every script of the app is kept for offline use', () => {
+  const shell = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  for (const file of readdirSync(new URL('../js', import.meta.url))) assert.ok(shell.includes(`'js/${file}'`), file);
+});
+
+test('weather is answered when asked, a snowy wish stays a wish, and "black = death" is a no', () => {
+  assert.equal(parseQuestion('quel temps fait-il ?').topic, 'weather');
+  assert.equal(parseQuestion('il neige ?').topic, 'weather');
+  assert.equal(parseQuestion('il neige, un truc tranquille'), null);
+  const text = answer(parseQuestion('how cold is it?'), { family: ['A'], me: 'A', records: [], levelOf: () => 1, weather: { temp: -4, wind: 12, depth: 80, fresh: 10 } });
+  assert.match(text, /-4/);
+  assert.ok(!parseWish('une noire = mort').colors.includes(3));
+  assert.ok(parseWish('une rouge, je suis mort').colors.includes(2));
+});
+
+test('"zero energy" is tired, "full of energy" is not', () => {
+  for (const s of ['zero energy', 'zéro énergie', 'low energy', 'plus d’énergie', 'geen energie meer']) assert.equal(parseWish(s).energy, 'tired', s);
+  assert.equal(parseWish('full of energy').energy, 'fresh');
 });

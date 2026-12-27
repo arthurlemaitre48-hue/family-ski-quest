@@ -2,7 +2,8 @@ import { esc, km } from './util.js';
 import { t, getLang, setLang } from './i18n.js';
 import { buildGraph, findRoutes, effectiveLevel, slopeRouter, routeDown } from './route.js';
 import { PRESETS, searchStations, nearbyStations, loadStation, weather, slopeStats } from './station.js';
-import { groupSlopes, parseWish, scoreSlope } from './slopes.js';
+import { groupSlopes, parseWish, wishColors, homeLimit, avoidedLifts, scoreSlope } from './slopes.js';
+import { parseQuestion, answer } from './ask.js';
 import { fmt, starHtml, duration, hoursTable, missionsHtml, levelHtml, familyBars, gapText, recapHtml } from './recap.js';
 import { follow, offRoute } from './guide.js';
 import { isNative, tracker, clipboard, startTracking, speak, canSpeak, nativeShare } from './native.js';
@@ -216,6 +217,8 @@ function renderPlanner() {
 }
 
 const pause = () => new Promise((r) => setTimeout(r, 30));
+/** without a refused lift only the first start and its neighbours count: one higher up may need that very lift */
+const sameBase = (starts) => starts.filter((n) => km(graph.nodes[n], graph.nodes[starts[0]]) < 0.3);
 
 /** lift bottoms to try, closest to the village (or to me) first */
 async function startCandidates(count) {
@@ -226,20 +229,21 @@ async function startCandidates(count) {
   return [...graph.lifts].sort((a, b) => km(ref, graph.nodes[a.node]) - km(ref, graph.nodes[b.node])).slice(0, count).map((l) => l.node);
 }
 
-async function buildRoute(host, { level, mood, target }) {
+async function buildRoute(host, { level, mood, target, skip }) {
   let starts;
   try { starts = await startCandidates($('from').value === 'me' ? 3 : 10); } catch { host.innerHTML = `<p class="hint">${esc(t('sDenied'))}</p>`; return; }
-  const search = async (lv) => {
+  const search = async (lv, avoid = skip) => {
     let best = [];
-    for (const s of starts) {
+    for (const s of avoid ? sameBase(starts) : starts) {
       await pause();
-      const found = findRoutes(graph, s, { level: lv, mood, target, trials: 250 });
+      const found = findRoutes(graph, s, { level: lv, mood, target, trials: 250, skip: avoid });
       if (found.length && (!best.length || Math.abs(found[0].skiKm - target) < Math.abs(best[0].skiKm - target))) best = found;
       if (best.length && Math.abs(best[0].skiKm - target) < target * 0.2) break;
     }
     return best;
   };
   routes = await search(level); routeIndex = 0;
+  if (!routes.length && skip) routes = (await search(level, null)).map((r) => ({ ...r, liftNeeded: true }));
   if (routes.length) return renderRoute(host);
   routeLayer.clearLayers();
   let needs = null;
@@ -262,25 +266,23 @@ function understood(wish) {
     ...wish.colors.map(lower), ...wish.avoid.map((c) => t('wNot', { c: lower(c) })),
     wish.energy === 'tired' && t('wTired'), wish.energy === 'fresh' && t('wFresh'), wish.km && `${wish.km} km`,
     wish.mood && t(wish.mood).toLowerCase(), wish.moguls && t(wish.moguls === 'yes' ? 'wMoguls' : 'wNoMogul'),
-    wish.length && t(wish.length === 'short' ? 'wShort' : 'wLong'), wish.noDrag && t('wNoDrag'), wish.gentle && t('wGentleWish'), wish.hard && t('wHard'), wish.home && t('wHome'),
+    wish.length && t(wish.length === 'short' ? 'wShort' : 'wLong'), wish.noDrag && t('wNoDrag'), wish.noChair && t('wNoChair'), wish.gentle && t('wGentleWish'), wish.hard && t('wHard'), wish.home && t('wHome'),
+    wish.max < 3 && !wish.avoid.includes(3) && t('wMax', { c: lower(wish.max) }),
   ].filter(Boolean);
   if (wish.empty) return `<p class="hint">${esc(t('huh'))}</p>`;
   return `<p class="got">${esc(t('got'))} ${words.map((w) => `<span>${esc(w)}</span>`).join('')}</p>`;
 }
-/** which colours to look through, for what was said */
-function wishColors(wish) {
-  if (wish.colors.length) return wish.colors;
-  const level = groupLevel();
-  const wanted = wish.hard ? [level] : wish.gentle || wish.mood === 'chill' || wish.energy === 'tired' ? [0, 1].filter((c) => c <= Math.max(1, level)) : [level];
-  const left = wanted.filter((c) => !wish.avoid.includes(c));
-  return left.length ? left : [0, 1, 2, 3].filter((c) => c <= level && !wish.avoid.includes(c));
-}
 $('wishForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!graph) return;
-  const wish = parseWish($('wish').value), host = $('wishResult');
-  if (wish.home) { show('ski'); return goHome(); }
-  if (wish.empty) { host.innerHTML = understood(wish); $('wish').blur(); return host.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  const text = $('wish').value, host = $('wishResult');
+  const reply = (html) => { host.innerHTML = html; $('wish').blur(); host.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  // a question about the day gets a sentence, never a slope search
+  const question = parseQuestion(text, family, who);
+  if (question) return reply(`<p class="gap">${esc(answer(question, { family, me: who, levelOf, records: [...sessions, ...liveToday()], weather: weatherData }))}</p>`);
+  const wish = parseWish(text);
+  if (wish.home) { show('ski'); return goHome(homeLimit(wish)); }
+  if (wish.empty) return reply(understood(wish));
   const button = $('wishForm').querySelector('.primary');
   button.disabled = true;
   host.innerHTML = `${understood(wish)}<p class="hint">${esc(t(wish.km ? 'finding' : 'thinking'))}</p>`;
@@ -288,14 +290,16 @@ $('wishForm').onsubmit = async (e) => {
   $('wish').blur();
   const out = document.createElement('div');
   try {
-    const colors = wishColors(wish);
-    if (wish.km) await buildRoute(out, { level: Math.max(...colors, 0), mood: wish.mood || (wish.energy === 'tired' || wish.gentle ? 'chill' : prefs.mood), target: wish.km });
+    const colors = wishColors(wish, groupLevel(), graph.hasGreen);
+    if (wish.km) await buildRoute(out, { level: Math.max(...colors, 0), mood: wish.mood || (wish.energy === 'tired' || wish.gentle ? 'chill' : prefs.mood), target: wish.km, skip: avoidedLifts(wish) });
     else {
       // a mood also sets the energy used to rank slopes, without pretending it was said
       const energy = wish.energy ?? (wish.mood === 'chill' ? 'tired' : wish.mood === 'fast' ? 'fresh' : null);
       await findSlope(out, { ...wish, energy }, colors);
     }
-    host.innerHTML = understood(wish);
+    // said out loud, so that a misread sentence does not go unnoticed
+    const hardest = Math.max(...colors, 0), own = Math.max(groupLevel(), graph.hasGreen ? 0 : 1);
+    host.innerHTML = understood(wish) + (hardest > own ? `<p class="gap">${esc(t('aboveLevel', { c: lower(hardest) }))}</p>` : '');
     host.append(out);
     if (wish.km && routes.length) renderRoute(out);
   } catch {
@@ -311,15 +315,21 @@ async function findSlope(host, wish, colors) {
   try { starts = await startCandidates(6); } catch { host.innerHTML = `<p class="hint">${esc(t('sDenied'))}</p>`; return; }
   const wanted = slopes.filter((s) => colors.includes(s.diff) && s.len >= 0.3);
   // the start from which the most of these slopes can be reached
-  let best = [];
-  for (const start of starts) {
-    await pause();
-    const router = slopeRouter(graph, start, Math.min(groupLevel(), Math.max(...colors, 0) || 1));
-    const reachable = wanted.map((slope) => ({ slope, ...router(slope) })).filter((x) => x.route);
-    if (reachable.length > best.length) best = reachable;
-    if (best.length >= wanted.length * 0.8) break;
-  }
-  if (!best.length) { host.innerHTML = `<p class="hint">${esc(t('noColor', { c: colors.map(lower).join(', ') }))}</p>`; return; }
+  const reach = async (avoid) => {
+    let found = [];
+    for (const start of avoid ? sameBase(starts) : starts) {
+      await pause();
+      const router = slopeRouter(graph, start, Math.min(groupLevel(), Math.max(...colors, 0) || 1), avoid);
+      const reachable = wanted.map((slope) => ({ slope, ...router(slope) })).filter((x) => x.route);
+      if (reachable.length > found.length) found = reachable;
+      if (found.length >= wanted.length * 0.8) break;
+    }
+    return found;
+  };
+  const skip = avoidedLifts(wish);
+  let best = await reach(skip), liftNeeded = false;
+  if (!best.length && skip) { best = await reach(null); liftNeeded = best.length > 0; }
+  if (!best.length) { host.innerHTML = `<p class="hint">${esc(t('noColor', { c: (colors.length ? colors : [0]).map(lower).join(', ') }))}</p>`; return; }
   // shortlist without heights, then measure only those on the terrain
   best = best.map((x) => ({ ...x, ...scoreSlope(x.slope, null, x.access, wish) })).sort((a, b) => b.score - a.score).slice(0, 30);
   let stats = new Map();
@@ -329,6 +339,7 @@ async function findSlope(host, wish, colors) {
   const names = new Set();
   const top = ranked.filter((x) => { const n = x.slope.name || x.slope.ref || x.slope.id; return !names.has(n) && names.add(n); }).slice(0, 3);
   showPicks(host, top, wish);
+  if (liftNeeded) host.insertAdjacentHTML('beforeend', `<p class="hint">${esc(t('liftNeeded'))}</p>`);
 }
 
 const WHY = { gentle: 'wGentle', steep: 'wSteep', groomed: 'wGroomed', mogul: 'wMogul', gondola: 'wGondola', chair: 'wChair', drag: 'wDrag' };
@@ -392,6 +403,7 @@ function renderRoute(host = routeHost) {
     : `<li><span class="disc" style="--c:${COLORS[s.diff]}">${esc(s.ref.length <= 4 ? s.ref : '')}</span><span>${esc(s.name || (s.ref ? `${t('unnamed')} ${s.ref}` : t('unnamed')))}</span><small>${s.len < 1 ? Math.round(s.len * 1000) + ' m' : fmt(s.len) + ' km'}</small></li>`);
   host.innerHTML = `<p class="total">${fmt(r.skiKm)} km, ${esc(t('lifts', { n: r.lifts }))}</p>
     <p class="hint">${esc(t('summary', { t: time }))}${r.down ? ', ' + esc(t('down', { n: r.down })) : ''}</p>
+    ${r.liftNeeded ? `<p class="hint">${esc(t('liftNeeded'))}</p>` : ''}
     <ol class="ladder">${collapse(r.steps, rows).join('')}</ol>
     <div class="actions">${routes.length > 1 ? `<button type="button" class="secondary again">${esc(t('again'))}</button>` : ''}<button type="button" class="secondary use">${esc(t('ski'))}</button></div>
     <p class="hint">${esc(t('warn'))}</p>`;
@@ -432,23 +444,26 @@ function guideTo(route) {
   drawGuide();
   if (live) say(t('sayNext', { x: stepLabel(guide.steps[0]) }));
 }
-async function goHome() {
+/** `limit`: the hardest colour asked for ("no black", "with the kids"), or null to follow the level */
+async function goHome(limit = null) {
   homeMsg = '';
   const say_ = (key) => { homeMsg = key; renderLive(); };
   if (!graph) return say_('homeNone');
   let from = lastPos;
   try { if (!from || Date.now() - lastFixAt > 30000) { from = await position(); showMe(from); } } catch { return say_('sDenied'); }
   const village = [...graph.lifts].sort((a, b) => km([station.lat, station.lon], graph.nodes[a.node]) - km([station.lat, station.lon], graph.nodes[b.node]))[0];
-  const down = village && routeDown(graph, from, village.node, levelOf(who));
+  // something careful was said: start from blue at most (from green only, a slope you are not on could be picked)
+  const down = village && routeDown(graph, from, village.node, limit === null ? levelOf(who) : Math.min(limit, levelOf(who), 1));
   if (!down) return say_('homeNone');
   if (down.there) return say_('homeThere');
+  if (limit !== null && down.level > limit && !confirm(t('homeHard', { c: lower(down.level) }))) return renderLive();
   routes = [down.route]; routeIndex = 0;
   startGuide(down.route);
   drawGuide();
   say(t('sayNext', { x: stepLabel(guide.steps[0]) }));
   renderSki();
 }
-$('home').onclick = goHome;
+$('home').onclick = () => goHome();
 $('guideStop').onclick = () => { guide = null; save('guide', null); routeLayer.clearLayers(); renderGuide(); };
 $('voice').onchange = (e) => { voice = e.target.checked; save('voice', voice); say(t('voiceOn')); };
 

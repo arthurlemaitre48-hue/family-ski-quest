@@ -170,6 +170,7 @@ dialog h2{margin:0}
 h1.section{margin-top:36px;padding-top:20px;border-top:1px solid var(--line);font-size:30px}
 #wishForm h2{margin-top:4px}
 #wishForm .primary{margin-top:14px}
+#wishResult>.gap{margin-top:14px}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .quick button{padding:7px 12px;border-radius:20px;background:#e3edf6;font-size:14px;font-weight:600}
 .pick{margin-top:16px;padding:14px;background:var(--white);border-radius:14px;border:2px solid var(--line)}
