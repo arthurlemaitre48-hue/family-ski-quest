@@ -39,6 +39,19 @@
     <div id="planner" hidden>
       <div id="weather" class="weather" hidden></div>
 
+      <form id="wishForm">
+        <h2><label for="wish" data-i18n="wishTitle"></label></h2>
+        <input id="wish" data-i18n-ph="wishPh" autocomplete="off" enterkeyhint="search">
+        <div id="quick" class="quick"></div>
+        <button class="primary" data-i18n="wishGo"></button>
+      </form>
+      <div id="wishResult"></div>
+
+      <h1 class="section" data-i18n="build"></h1>
+      <h2 data-i18n="who"></h2>
+      <div id="skiers" class="chips"></div>
+      <p id="togetherNote" class="hint"></p>
+
       <h2 data-i18n="level"></h2>
       <div id="levels" class="discs" role="radiogroup"></div>
       <p id="greenNote" class="hint" data-i18n="noGreen" hidden></p>
@@ -60,6 +73,11 @@
 
   <section id="view-ski" class="view">
     <div id="who" class="chips" role="radiogroup"></div>
+    <div id="guide" class="guide" hidden>
+      <p id="guideNow"></p>
+      <p id="guideNext"></p>
+      <button id="guideStop" class="link" data-i18n="guideStop"></button>
+    </div>
     <div class="speedo"><b id="speed">0</b><span data-i18n="kmh"></span></div>
     <p id="state" class="state" role="status"></p>
     <dl class="trio">
@@ -69,9 +87,12 @@
     </dl>
     <button id="go" class="primary"></button>
     <button id="pocketBtn" class="secondary" data-i18n="pocket" hidden></button>
+    <label class="switch"><input type="checkbox" id="voice"><span data-i18n="voice"></span></label>
     <div id="myRun"></div>
     <p id="toStar" class="center"></p>
+    <div id="hoursToday"></div>
     <p id="lockNote" class="hint center"></p>
+    <a id="apk" class="link block" href="https://github.com/arthurlemaitre48-hue/family-ski-quest/releases/download/android/ski-quest.apk" data-i18n="apk" hidden></a>
     <label class="link"><span data-i18n="gpx"></span><input type="file" id="gpx" accept=".gpx" hidden></label>
   </section>
 
@@ -113,7 +134,9 @@
 <dialog id="sheet"></dialog>
 
 <template id="picker">
-  <form class="inline search"><input type="search" enterkeyhint="search" data-i18n-ph="search"><button class="secondary" aria-label="OK">OK</button></form>
+  <form class="inline search"><input type="search" enterkeyhint="search" autocomplete="off" data-i18n-ph="search"><button class="secondary" aria-label="OK">OK</button></form>
+  <p class="hint found" role="status"></p>
+  <ul class="results"></ul>
   <button type="button" class="link nearMe" data-i18n="nearShort"></button>
   <ul class="presets"></ul>
 </template>

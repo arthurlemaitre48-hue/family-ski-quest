@@ -1,0 +1,9 @@
+{
+  "appId": "be.familyskiquest.app",
+  "appName": "Ski Quest",
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true,
+    "appendUserAgent": "SkiQuest/1.0 (+https://github.com/arthurlemaitre48-hue/family-ski-quest)"
+  }
+}

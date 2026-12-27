@@ -23,6 +23,7 @@ export function parseWays(elements) {
       diff: lift ? 0 : DIFF[t['piste:difficulty']] ?? (t['piste:type'] === 'connection' ? 1 : 2),
       name: t['piste:name'] || t.name || '',
       ref,
+      groom: t['piste:grooming'] || '',
       pts: g.map((p) => [p.lat, p.lon]),
     });
   }
@@ -39,7 +40,7 @@ function densify(pts, step = 0.04) {
 }
 
 export function buildGraph(ways) {
-  const nodes = [], out = [], inn = [], index = new Map();
+  const nodes = [], out = [], inn = [], index = new Map(), wayNodes = [];
   const node = (p) => {
     const k = p[0].toFixed(5) + ',' + p[1].toFixed(5);
     let i = index.get(k);
@@ -62,6 +63,7 @@ export function buildGraph(ways) {
       if (TWO_WAY.has(w.kind)) edge(ids[i], ids[i - 1], wi);
     }
     ends.push({ wi, first: ids[0], last: ids[ids.length - 1] });
+    wayNodes[wi] = ids;
     if (w.type !== 'piste') return;
     for (const id of new Set(ids)) {
       const c = cell(nodes[id]);
@@ -98,7 +100,7 @@ export function buildGraph(ways) {
   }
 
   return {
-    nodes, out, inn, ways,
+    nodes, out, inn, ways, wayNodes,
     hasGreen: ways.some((w) => w.type === 'piste' && w.diff === 0),
     lifts: lifts.map(({ wi, first }) => ({ node: first, way: wi, name: ways[wi].name || ways[wi].ref || '' }))
       .sort((a, b) => a.name.localeCompare(b.name)),
@@ -152,12 +154,66 @@ function homeTree(G, start, allowed) {
   return { dist, ski, next };
 }
 
+/** shortest way from `start` to every node */
+function startTree(G, start, allowed) {
+  const dist = new Float64Array(G.nodes.length).fill(Infinity), prev = new Array(G.nodes.length);
+  dist[start] = 0;
+  const h = [[0, start]];
+  while (h.length) {
+    const [d, v] = heapPop(h);
+    if (d > dist[v]) continue;
+    for (const e of G.out[v]) {
+      if (!allowed(e)) continue;
+      const nd = d + e.len + 0.001;
+      if (nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = e; heapPush(h, [nd, e.to]); }
+    }
+  }
+  return { dist, prev };
+}
+
+const allows = (G, max) => (e) => e.way < 0 || G.ways[e.way].type === 'lift' || G.ways[e.way].diff <= max;
+
+/** builds "ride up there, ski that slope, come back" routes from one start */
+export function slopeRouter(G, start, level) {
+  const trees = new Map();
+  return (slope) => {
+    const max = Math.max(effectiveLevel(G, level), slope.diff);
+    if (!trees.has(max)) trees.set(max, { from: startTree(G, start, allows(G, max)), home: homeTree(G, start, allows(G, max)) });
+    const { from, home } = trees.get(max);
+    const own = [];
+    for (const wi of slope.ways) {
+      const ids = G.wayNodes[wi];
+      for (let i = 1; i < ids.length; i++) {
+        if (ids[i] === ids[i - 1]) continue;
+        const e = G.out[ids[i - 1]].find((o) => o.way === wi && o.to === ids[i]);
+        if (!e) return null;
+        own.push(e);
+      }
+    }
+    if (!own.length) return null;
+    const top = own[0].from, bottom = own.at(-1).to;
+    if (!(from.dist[top] < Infinity) || !(home.dist[bottom] < Infinity)) return null;
+    const up = [];
+    for (let at = top; at !== start; at = from.prev[at].from) up.push(from.prev[at]);
+    up.reverse();
+    const back = [];
+    for (let at = bottom; at !== start; at = home.next[at].to) back.push(home.next[at]);
+    const path = [...up, ...own, ...back];
+    const skied = path.reduce((a, e) => a + (G.ways[e.way]?.type === 'piste' ? e.len : 0), 0);
+    const lifts = up.filter((e) => G.ways[e.way]?.type === 'lift');
+    return {
+      route: describe(G, start, { path, skied }, max),
+      access: { kind: lifts.length ? G.ways[lifts.at(-1).way].kind : null, lifts: new Set(lifts.map((e) => e.way)).size },
+    };
+  };
+}
+
 export const effectiveLevel = (G, level) => (level === 0 && !G.hasGreen ? 1 : level);
 
 /** Loops from `start`, best first. mood: chill | fast | explore. target in km of skiing. */
 export function findRoutes(G, start, { level, mood, target, trials = 350, rng = Math.random }) {
   const max = effectiveLevel(G, level);
-  const allowed = (e) => e.way < 0 || G.ways[e.way].type === 'lift' || G.ways[e.way].diff <= max;
+  const allowed = allows(G, max);
   const home = homeTree(G, start, allowed);
   const found = new Map();
 

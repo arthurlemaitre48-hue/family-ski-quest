@@ -1,9 +1,12 @@
 import { esc, km } from './util.js';
 import { t, getLang, setLang } from './i18n.js';
-import { buildGraph, findRoutes, effectiveLevel } from './route.js';
-import { PRESETS, geocode, loadStation, weather } from './station.js';
+import { buildGraph, findRoutes, effectiveLevel, slopeRouter } from './route.js';
+import { PRESETS, searchStations, nearbyStations, loadStation, weather, slopeStats } from './station.js';
+import { groupSlopes, parseWish, scoreSlope } from './slopes.js';
+import { follow, offRoute } from './guide.js';
+import { isNative, watchGps, speak, canSpeak, nativeShare } from './native.js';
 import { newSession, addFix, toRecord, liftDetector } from './track.js';
-import { STAR_KM, starsFor, standing, exportCode, importCode, dayOf } from './game.js';
+import { STAR_KM, starsFor, standing, exportCode, importCode, dayOf, hourly } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const L = window.L;
@@ -22,6 +25,12 @@ let sessions = load('sessions', []);
 let live = load('live', null), watch = null, wake = null, lastSpeed = 0, stateKey = 'sWait', lastSave = 0, lastFixAt = 0;
 let who = live?.who || load('who', family[0]);
 if (!family.includes(who)) who = family[0];
+let levels = load('levels', {}), skiers = load('skiers', [who]), override = null;
+let slopes = [], guide = load('guide', null), voice = load('voice', false), stopWatch = null, spokenKm = 0;
+const levelOf = (name) => levels[name] ?? prefs.level;
+const activeSkiers = () => { const list = skiers.filter((n) => family.includes(n)); return list.length ? list : [who]; };
+const groupLevel = () => override ?? Math.min(...activeSkiers().map(levelOf));
+const COLOR_KEYS = ['green', 'blue', 'red', 'black'];
 
 /* ---------- map ---------- */
 const map = L.map('map', { zoomControl: false }).setView([46, 7], 6);
@@ -65,25 +74,51 @@ function setStatus(key) { statusKey = key; $('status').textContent = key ? t(key
 function makePicker(host) {
   host.replaceChildren($('picker').content.cloneNode(true));
   translate(host);
-  const form = host.querySelector('form'), input = form.querySelector('input'), list = host.querySelector('.presets');
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    if (!input.value.trim()) return;
-    $('stationDlg').close(); setStatus('searching');
-    try {
-      const found = await geocode(input.value.trim());
-      if (found) openStation(found); else setStatus('notFound');
-    } catch { setStatus('netError'); }
+  const form = host.querySelector('form'), input = form.querySelector('input'), message = host.querySelector('.found');
+  const list = host.querySelector('.results'), presets = host.querySelector('.presets');
+  let timer, round = 0, results = [];
+  const choose = (s) => { $('stationDlg').close(); openStation(s); };
+  const fill = (items) => {
+    results = items;
+    list.replaceChildren(...items.map((s) => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = `<b>${esc(s.name)}</b><small>${esc(s.detail || '')}</small>`;
+      b.onclick = () => choose(s);
+      li.append(b);
+      return li;
+    }));
+    presets.hidden = items.length > 0;
   };
+  const search = async () => {
+    const q = input.value.trim(), mine = ++round;
+    if (q.length < 2) { fill([]); message.textContent = ''; return; }
+    message.textContent = t('searching');
+    try {
+      const items = await searchStations(q, getLang());
+      if (mine !== round) return;
+      fill(items); message.textContent = items.length ? '' : t('notFound');
+    } catch { if (mine === round) message.textContent = t('netError'); }
+  };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 400); };
+  form.onsubmit = (e) => { e.preventDefault(); clearTimeout(timer); if (results.length) choose(results[0]); else search(); };
   host.querySelector('.nearMe').onclick = async () => {
-    $('stationDlg').close(); setStatus('searching');
-    try { const [lat, lon] = await position(); openStation({ name: '📍', lat, lon }); } catch { setStatus('sDenied'); }
+    message.textContent = t('searching');
+    let p;
+    try { p = await position(); } catch { message.textContent = t('sDenied'); return; }
+    showMe(p);
+    try {
+      const items = await nearbyStations(p[0], p[1]);
+      if (items.length) { fill(items); message.textContent = ''; return; }
+    } catch { /* fall back to the slopes around the position */ }
+    choose({ name: t('near'), lat: p[0], lon: p[1] });
   };
   for (const [name, lat, lon] of PRESETS) {
     const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button';
     b.textContent = name;
-    b.onclick = () => { $('stationDlg').close(); openStation({ name, lat, lon }); };
-    li.append(b); list.append(li);
+    b.onclick = () => choose({ name, lat, lon, radius: 8000 });
+    li.append(b); presets.append(li);
   }
 }
 $('stationBtn').onclick = () => { makePicker($('dlgPick')); $('stationDlg').showModal(); };
@@ -100,8 +135,8 @@ async function openStation(s) {
     if (mine !== request) return;
     if (!ways.some((w) => w.type === 'piste')) return setStatus('noData');
     station = s; save('station', s);
-    graph = buildGraph(ways); nearLift = liftDetector(ways);
-    routes = []; routeLayer.clearLayers(); slopeLayer.clearLayers(); $('result').replaceChildren();
+    graph = buildGraph(ways); nearLift = liftDetector(ways); slopes = groupSlopes(ways);
+    routes = []; routeLayer.clearLayers(); slopeLayer.clearLayers(); $('result').replaceChildren(); $('wishResult').replaceChildren();
     const renderer = L.canvas();
     for (const w of ways) {
       L.polyline(w.pts, w.type === 'lift' ? { renderer, color: '#33415c', weight: 1.5, dashArray: '2 5' } : { renderer, color: HEX[w.diff], weight: 2.5, opacity: 0.75 }).addTo(slopeLayer);
@@ -142,14 +177,39 @@ function radios(host, items, current, pick) {
 function renderPlanner() {
   const ready = !!graph;
   $('welcome').hidden = ready; $('planner').hidden = !ready;
-  $('stationBtn').textContent = ready ? (station.name === '📍' ? t('near') : station.name) : t('pick');
+  $('stationBtn').textContent = ready ? station.name : t('pick');
   if (!ready) return;
-  const change = (k) => (v) => { prefs[k] = v; save('prefs', prefs); routes = []; routeLayer.clearLayers(); $('result').replaceChildren(); renderPlanner(); };
-  radios($('levels'), ['green', 'blue', 'red', 'black'].map((c, i) => [i, `<i></i>${t(c)}`, COLORS[i]]), prefs.level, change('level'));
+  const clear = () => { routes = []; routeLayer.clearLayers(); $('result').replaceChildren(); $('wishResult').replaceChildren(); renderPlanner(); };
+  const change = (k) => (v) => { prefs[k] = v; save('prefs', prefs); clear(); };
+  const active = activeSkiers(), level = groupLevel();
+  $('skiers').replaceChildren(...family.map((n) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('aria-pressed', active.includes(n));
+    b.style.setProperty('--c', colorOf(n));
+    b.innerHTML = `<span class="av">${esc(n[0].toUpperCase())}</span>${esc(n)}`;
+    b.onclick = () => {
+      skiers = active.includes(n) ? active.filter((x) => x !== n) : [...active, n];
+      if (!skiers.length) skiers = [n];
+      override = null; save('skiers', skiers); clear();
+    };
+    return b;
+  }));
+  const slowest = active.filter((n) => levelOf(n) === level);
+  $('togetherNote').textContent = active.length > 1 && override === null && slowest.length < active.length ? t('together', { c: t(COLOR_KEYS[level]).toLowerCase(), n: slowest.join(', ') }) : '';
+  radios($('levels'), COLOR_KEYS.map((c, i) => [i, `<i></i>${t(c)}`, COLORS[i]]), level, (v) => {
+    if (active.length === 1) { levels[active[0]] = v; save('levels', levels); override = null; } else override = v;
+    prefs.level = v; save('prefs', prefs); clear();
+  });
   radios($('moods'), ['chill', 'fast', 'explore'].map((m) => [m, t(m)]), prefs.mood, change('mood'));
   radios($('dists'), [5, 10, 20, 35].map((d) => [d, `${d} km`]), prefs.dist, change('dist'));
   $('moodHint').textContent = t(prefs.mood + 'Hint');
-  $('greenNote').hidden = !(prefs.level === 0 && !graph.hasGreen);
+  $('greenNote').hidden = !(level === 0 && !graph.hasGreen);
+  $('quick').replaceChildren(...['wish1', 'wish2', 'wish3'].map((k) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = t(k);
+    b.onclick = () => { $('wish').value = t(k); $('wishForm').requestSubmit(); };
+    return b;
+  }));
   const chosen = $('from').value;
   $('from').replaceChildren(new Option(t('autoStart'), 'auto'), new Option(t('meStart'), 'me'), ...graph.lifts.map((l) => new Option(l.name || t('unnamedLift'), l.node)));
   if ([...$('from').options].some((o) => o.value === chosen)) $('from').value = chosen;
@@ -157,41 +217,128 @@ function renderPlanner() {
 
 const pause = () => new Promise((r) => setTimeout(r, 30));
 
-$('find').onclick = async () => {
-  const box = $('result'), button = $('find');
-  button.disabled = true; button.textContent = t('finding');
-  try {
-    let starts = [], ref = [station.lat, station.lon];
-    const choice = $('from').value;
-    if (choice === 'me') {
-      try { ref = await position(); showMe(ref); } catch { box.innerHTML = `<p class="hint">${esc(t('sDenied'))}</p>`; return; }
-    }
-    if (choice === 'auto' || choice === 'me') starts = [...graph.lifts].sort((a, b) => km(ref, graph.nodes[a.node]) - km(ref, graph.nodes[b.node])).slice(0, choice === 'me' ? 3 : 10).map((l) => l.node);
-    else starts = [+choice];
+/** lift bottoms to try, closest to the village (or to me) first */
+async function startCandidates(count) {
+  let ref = [station.lat, station.lon];
+  const choice = $('from').value;
+  if (choice !== 'auto' && choice !== 'me') return [+choice];
+  if (choice === 'me') { ref = await position(); showMe(ref); }
+  return [...graph.lifts].sort((a, b) => km(ref, graph.nodes[a.node]) - km(ref, graph.nodes[b.node])).slice(0, count).map((l) => l.node);
+}
 
-    const search = async (level) => {
-      let best = [];
-      for (const s of starts) {
-        await pause();
-        const found = findRoutes(graph, s, { level, mood: prefs.mood, target: prefs.dist, trials: 250 });
-        if (found.length && (!best.length || Math.abs(found[0].skiKm - prefs.dist) < Math.abs(best[0].skiKm - prefs.dist))) best = found;
-        if (best.length && Math.abs(best[0].skiKm - prefs.dist) < prefs.dist * 0.2) break;
-      }
-      return best;
-    };
-    routes = await search(prefs.level); routeIndex = 0;
-    if (routes.length) return renderRoute();
-    routeLayer.clearLayers();
-    let needs = null;
-    for (let l = effectiveLevel(graph, prefs.level) + 1; l <= 3 && needs === null; l++) if ((await search(l)).length) needs = l;
-    box.innerHTML = `<p class="hint">${esc(needs === null ? t('none') : t('needs', { c: t(['green', 'blue', 'red', 'black'][needs]).toLowerCase() }))}</p>`;
+async function buildRoute(host, { level, mood, target }) {
+  let starts;
+  try { starts = await startCandidates($('from').value === 'me' ? 3 : 10); } catch { host.innerHTML = `<p class="hint">${esc(t('sDenied'))}</p>`; return; }
+  const search = async (lv) => {
+    let best = [];
+    for (const s of starts) {
+      await pause();
+      const found = findRoutes(graph, s, { level: lv, mood, target, trials: 250 });
+      if (found.length && (!best.length || Math.abs(found[0].skiKm - target) < Math.abs(best[0].skiKm - target))) best = found;
+      if (best.length && Math.abs(best[0].skiKm - target) < target * 0.2) break;
+    }
+    return best;
+  };
+  routes = await search(level); routeIndex = 0;
+  if (routes.length) return renderRoute(host);
+  routeLayer.clearLayers();
+  let needs = null;
+  for (let l = effectiveLevel(graph, level) + 1; l <= 3 && needs === null; l++) if ((await search(l)).length) needs = l;
+  host.innerHTML = `<p class="hint">${esc(needs === null ? t('none') : t('needs', { c: t(COLOR_KEYS[needs]).toLowerCase() }))}</p>`;
+}
+
+$('find').onclick = async () => {
+  const button = $('find');
+  button.disabled = true; button.textContent = t('finding');
+  $('wishResult').replaceChildren();
+  try { await buildRoute($('result'), { level: groupLevel(), mood: prefs.mood, target: prefs.dist }); }
+  finally { button.disabled = false; button.textContent = t('find'); }
+};
+
+/* ---------- "tired, but I fancy a red" ---------- */
+$('wishForm').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!graph) return;
+  const wish = parseWish($('wish').value), host = $('wishResult');
+  const button = $('wishForm').querySelector('.primary');
+  button.disabled = true;
+  host.innerHTML = `<p class="hint">${esc(t(wish.km ? 'finding' : 'thinking'))}</p>`;
+  $('result').replaceChildren();
+  $('wish').blur();
+  try {
+    const level = wish.color ?? groupLevel();
+    if (wish.km) return await buildRoute(host, { level, mood: wish.mood || (wish.energy === 'tired' ? 'chill' : prefs.mood), target: wish.km });
+    if (wish.energy === null && wish.mood) wish.energy = wish.mood === 'chill' ? 'tired' : wish.mood === 'fast' ? 'fresh' : null;
+    await findSlope(host, wish, level);
+  } catch {
+    host.innerHTML = `<p class="hint">${esc(t('netError'))}</p>`;
   } finally {
-    button.disabled = false; button.textContent = t('find');
+    button.disabled = false;
+    host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 };
 
+async function findSlope(host, wish, color) {
+  let starts;
+  try { starts = await startCandidates(6); } catch { host.innerHTML = `<p class="hint">${esc(t('sDenied'))}</p>`; return; }
+  const wanted = slopes.filter((s) => s.diff === color && s.len >= 0.3);
+  // the start from which the most of these slopes can be reached
+  let best = [];
+  for (const start of starts) {
+    await pause();
+    const router = slopeRouter(graph, start, groupLevel());
+    const reachable = wanted.map((slope) => ({ slope, ...router(slope) })).filter((x) => x.route);
+    if (reachable.length > best.length) best = reachable;
+    if (best.length >= wanted.length * 0.8) break;
+  }
+  if (!best.length) { host.innerHTML = `<p class="hint">${esc(t('noColor', { c: t(COLOR_KEYS[color]).toLowerCase() }))}</p>`; return; }
+  // shortlist without heights, then measure only those on the terrain
+  best = best.map((x) => ({ ...x, ...scoreSlope(x.slope, null, x.access, wish) })).sort((a, b) => b.score - a.score).slice(0, 30);
+  let stats = new Map();
+  try { stats = await slopeStats(best.map((x) => x.slope)); } catch { /* rank without heights */ }
+  const ranked = best.map((x) => ({ ...x, stats: stats.get(x.slope.id), ...scoreSlope(x.slope, stats.get(x.slope.id), x.access, wish) }))
+    .sort((a, b) => b.score - a.score);
+  const names = new Set();
+  const top = ranked.filter((x) => { const n = x.slope.name || x.slope.ref || x.slope.id; return !names.has(n) && names.add(n); }).slice(0, 3);
+  showPicks(host, top, wish);
+}
+
+const WHY = { gentle: 'wGentle', steep: 'wSteep', groomed: 'wGroomed', mogul: 'wMogul', gondola: 'wGondola', chair: 'wChair', drag: 'wDrag' };
+const slopeName = (s) => s.name || (s.ref ? `${t('unnamed')} ${s.ref}` : t('unnamed'));
+
+function showPicks(host, picks, wish) {
+  host.replaceChildren();
+  picks.forEach((x, i) => {
+    const s = x.slope, card = document.createElement('article');
+    card.className = 'pick' + (i ? '' : ' best');
+    const facts = [s.len < 1 ? Math.round(s.len * 1000) + ' m' : fmt(s.len) + ' km'];
+    if (x.stats?.avg) facts.push(t('drop', { n: x.stats.drop }), t('avgPct', { n: x.stats.avg, m: x.stats.max }));
+    const why = x.why.map(([k]) => t(WHY[k])).join(', ');
+    card.innerHTML = `<header><span class="disc" style="--c:${COLORS[s.diff]}">${esc(s.ref.length <= 4 ? s.ref : '')}</span><div><small>${esc(t(i ? 'others' : 'perfect'))}</small><b>${esc(slopeName(s))}</b></div></header>
+      <p>${esc(facts.join(', '))}</p>${why ? `<p class="hint">${esc(why)}</p>` : ''}<button type="button" class="secondary">${esc(t('guideMe'))}</button>`;
+    card.querySelector('button').onclick = () => {
+      routes = [x.route]; routeIndex = 0;
+      let out = card.querySelector('.plan');
+      host.querySelectorAll('.plan').forEach((p) => p.remove());
+      out = document.createElement('div'); out.className = 'plan';
+      card.append(out);
+      renderRoute(out);
+    };
+    host.append(card);
+  });
+  if (wish.energy === 'tired' && picks[0].slope.diff >= 2) host.insertAdjacentHTML('beforeend', `<p class="hint">${esc(t('tiredNote'))}</p>`);
+  const line = picks[0].slope.pts;
+  routeLayer.clearLayers();
+  L.polyline(line, { color: '#fff', weight: 11 }).addTo(routeLayer);
+  L.polyline(line, { color: HEX[picks[0].slope.diff], weight: 7 }).addTo(routeLayer);
+  map.fitBounds(L.latLngBounds(line), { padding: [30, 30] });
+}
+
 const CHAIR = '<svg viewBox="0 0 24 24"><path d="M2 7L22 3M12 5v9M7 10v7h10M17 17v3"/></svg>';
-function renderRoute() {
+let routeHost = null;
+function renderRoute(host = routeHost) {
+  if (!host?.isConnected) return;
+  routeHost = host;
   const r = routes[routeIndex];
   routeLayer.clearLayers();
   const all = [];
@@ -205,15 +352,42 @@ function renderRoute() {
   const rows = r.steps.map((s) => s.type === 'lift'
     ? `<li><span class="disc lift">${CHAIR}</span><span>${esc(s.name || s.ref || t('unnamedLift'))}</span><small></small></li>`
     : `<li><span class="disc" style="--c:${COLORS[s.diff]}">${esc(s.ref.length <= 4 ? s.ref : '')}</span><span>${esc(s.name || (s.ref ? `${t('unnamed')} ${s.ref}` : t('unnamed')))}</span><small>${s.len < 1 ? Math.round(s.len * 1000) + ' m' : fmt(s.len) + ' km'}</small></li>`);
-  $('result').innerHTML = `<p class="total">${fmt(r.skiKm)} km, ${esc(t('lifts', { n: r.lifts }))}</p>
+  host.innerHTML = `<p class="total">${fmt(r.skiKm)} km, ${esc(t('lifts', { n: r.lifts }))}</p>
     <p class="hint">${esc(t('summary', { t: time }))}${r.down ? ', ' + esc(t('down', { n: r.down })) : ''}</p>
     <ol class="ladder">${rows.join('')}</ol>
-    <div class="actions">${routes.length > 1 ? `<button class="secondary" id="again">${esc(t('again'))}</button>` : ''}<button class="secondary" id="useRoute">${esc(t('ski'))}</button></div>
+    <div class="actions">${routes.length > 1 ? `<button type="button" class="secondary again">${esc(t('again'))}</button>` : ''}<button type="button" class="secondary use">${esc(t('ski'))}</button></div>
     <p class="hint">${esc(t('warn'))}</p>`;
-  if ($('again')) $('again').onclick = () => { routeIndex = (routeIndex + 1) % routes.length; renderRoute(); };
-  $('useRoute').onclick = () => show('ski');
-  $('result').scrollIntoView({ behavior: 'smooth' });
+  const again = host.querySelector('.again');
+  if (again) again.onclick = () => { routeIndex = (routeIndex + 1) % routes.length; renderRoute(host); };
+  host.querySelector('.use').onclick = () => {
+    guide = { idx: 0, steps: r.steps.map(({ type, name, ref, diff, line }) => ({ type, name, ref, diff, line })) };
+    save('guide', guide); show('ski');
+  };
+  host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
+
+/* ---------- live guidance ---------- */
+function stepLabel(s) {
+  const name = s.name || s.ref || '';
+  return s.type === 'lift' ? t('liftWord', { x: name }).trim() : t('slopeWord', { c: t(COLOR_KEYS[Math.min(s.diff, 3)]).toLowerCase(), x: name }).trim();
+}
+const say = (text) => { if (voice) speak(text, getLang()); };
+function renderGuide(off = false) {
+  $('guide').hidden = !guide;
+  if (!guide) return;
+  const step = guide.steps[guide.idx], next = guide.steps[guide.idx + 1];
+  $('guideNow').textContent = off ? t('offRoute') : t('take', { x: stepLabel(step) });
+  $('guideNext').textContent = next ? t('then', { x: stepLabel(next) }) : t('arrive');
+}
+$('guideStop').onclick = () => { guide = null; save('guide', null); renderGuide(); };
+$('voice').onchange = (e) => { voice = e.target.checked; save('voice', voice); say(t('voiceOn')); };
+
+function hoursTable(rows) {
+  if (!rows.length) return '';
+  return `<h3>${esc(t('hourly'))}</h3><table class="hours"><tr><th>${esc(t('hour'))}</th><th>${esc(t('km'))}</th><th>${esc(t('average'))}</th><th>${esc(t('top'))}</th></tr>
+    ${rows.map((r) => `<tr><td>${r.h}:00</td><td>${fmt(r.km)}</td><td>${r.avg}</td><td>${r.max}</td></tr>`).join('')}</table>`;
+}
+const todays = (name) => sessions.filter((s) => s.who === name && dayOf(s.start) === dayOf(Date.now()));
 
 /* ---------- the star run: a slope with five star gates ---------- */
 const STAR = 'M0-11L3.2-3.6 11-3 5 2.4 6.8 10 0 5.9-6.8 10-5 2.4-11-3-3.2-3.6Z';
@@ -258,7 +432,11 @@ function renderSki() {
   $('go').textContent = t(watch == null ? 'start' : 'stop');
   $('go').classList.toggle('stop', watch != null);
   $('pocketBtn').hidden = watch == null;
-  $('lockNote').textContent = t('lockNote') + ('wakeLock' in navigator ? '' : ' ' + t('noWake'));
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), android = /android/i.test(navigator.userAgent);
+  $('lockNote').textContent = isNative ? t('bgNote') : ios ? t('iosNote') : t('lockNote') + ('wakeLock' in navigator ? '' : ' ' + t('noWake'));
+  $('apk').hidden = isNative || !android;
+  $('voice').checked = voice; $('voice').parentElement.hidden = !canSpeak;
+  renderGuide();
   renderLive();
 }
 function renderLive() {
@@ -269,6 +447,8 @@ function renderLive() {
   $('state').textContent = t(stateKey);
   const day = todayKm(who), next = STAR_KM.find((v) => day < v);
   $('toStar').textContent = next ? t('toStar', { n: fmt(next - day) }) : t('allStars');
+  const running = live && live.who === who && watch != null ? [{ hours: live.hours || {} }] : [];
+  $('hoursToday').innerHTML = hoursTable(hourly([...todays(who), ...running]));
   trail.setLatLngs((live?.pts || []).map((p) => [p[0], p[1]]));
   if (document.body.dataset.view === 'ski') starRun($('myRun'), [{ name: who, km: day, color: colorOf(who) }]);
 }
@@ -276,32 +456,55 @@ function renderLive() {
 async function stayAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch { /* not supported */ } }
 
 function onFix(g) {
+  if (!live) return;
   const c = g.coords;
   if (c.accuracy > 35) { stateKey = 'sWeak'; return renderLive(); }
   const p = [c.latitude, c.longitude];
+  const starsBefore = starsFor(todayKm(who));
   const state = addFix(live, { p, alt: c.altitude, t: g.timestamp, speed: c.speed }, nearLift);
   if (state !== 'wait') stateKey = { ski: 'sSki', lift: 'sLift', still: 'sStill' }[state];
-  lastSpeed = c.speed != null ? Math.max(0, c.speed * 3.6) : state === 'still' ? 0 : live.now || 0; lastFixAt = Date.now();
+  lastSpeed = c.speed != null ? Math.max(0, c.speed * 3.6) : state === 'still' ? 0 : live.now || 0;
+  lastFixAt = Date.now();
+  if (Date.now() - lastSave > 5000) { save('live', live); lastSave = Date.now(); }
+
+  // voice: new star, every 5 km, next step of the route
+  const stars = starsFor(todayKm(who));
+  if (stars > starsBefore) say(t('sayStar', { n: stars }));
+  if (Math.floor(live.dist / 5) > spokenKm) {
+    spokenKm = Math.floor(live.dist / 5);
+    say(t('sayKm', { k: spokenKm * 5, v: live.time ? Math.round((live.dist / live.time) * 3600) : 0 }));
+  }
+  let off = false;
+  if (guide) {
+    const idx = follow(guide.steps, guide.idx, p);
+    if (idx !== guide.idx) { guide.idx = idx; save('guide', guide); say(t('sayNext', { x: stepLabel(guide.steps[idx]) })); }
+    off = offRoute(guide.steps, guide.idx, p);
+  }
+
+  if (document.hidden) return; // screen off: keep counting, draw later
   showMe(p);
   if (document.body.dataset.view === 'ski' && !document.body.classList.contains('big')) map.setView(p, Math.max(map.getZoom(), 14), { animate: false });
-  if (Date.now() - lastSave > 5000) { save('live', live); lastSave = Date.now(); }
+  renderGuide(off);
   renderLive();
 }
 function listen() {
-  if (watch != null) navigator.geolocation.clearWatch(watch);
-  watch = navigator.geolocation.watchPosition(onFix, (e) => { stateKey = e.code === 1 ? 'sDenied' : 'sGps'; renderLive(); }, { enableHighAccuracy: true, maximumAge: 0 });
+  stopWatch?.();
+  watch = true;
+  stopWatch = watchGps(onFix, (code) => { stateKey = code === 1 ? 'sDenied' : 'sGps'; renderLive(); }, { title: t('notifTitle'), text: t('notifText') });
 }
 function startSession() {
-  if (!navigator.geolocation) { stateKey = 'sNoGps'; return renderLive(); }
+  if (!isNative && !navigator.geolocation) { stateKey = 'sNoGps'; return renderLive(); }
   if (!live) live = newSession(who);
-  stateKey = 'sGps';
+  stateKey = 'sGps'; spokenKm = Math.floor(live.dist / 5);
+  if (guide) say(t('sayNext', { x: stepLabel(guide.steps[guide.idx]) }));
   listen(); stayAwake(); renderSki();
 }
 function stopSession() {
-  navigator.geolocation.clearWatch(watch); watch = null;
+  stopWatch?.(); stopWatch = null; watch = null;
   wake?.release().catch(() => {}); wake = null;
   const record = toRecord(live);
   live = null; save('live', null); lastSpeed = 0; stateKey = 'sWait';
+  guide = null; save('guide', null);
   renderSki();
   if (record.dist >= 0.1) { sessions.push(record); save('sessions', sessions); renderSki(); openPass(record); }
   else { stateKey = 'tooShort'; renderLive(); }
@@ -312,7 +515,8 @@ document.addEventListener('visibilitychange', () => {
   if (live) save('live', live);
   if (document.hidden || watch == null) return;
   stayAwake();
-  if (Date.now() - lastFixAt > 10000) listen(); // some phones freeze the GPS watch in the background
+  if (!isNative && Date.now() - lastFixAt > 10000) listen(); // browsers freeze the GPS watch in the background
+  renderSki();
 });
 window.addEventListener('pagehide', () => live && save('live', live));
 
@@ -357,6 +561,7 @@ function openPass(r) {
   $('sheet').innerHTML = `<div class="pass-top"><b>${esc(r.who)}</b>${esc(date)}</div><div class="pass-cut"></div>
     <div class="pass-body"><p class="big-km">${fmt(r.dist)} km</p><p>${starHtml(starsFor(day))}</p>
     <dl class="trio">${cell(r.max, 'max')}${cell(r.time ? Math.round((r.dist / r.time) * 3600) : 0, 'avg')}${cell(r.runs, 'runs')}${cell(r.drop, 'descent')}${cell(Math.round(r.time / 60), 'minutes')}</dl>
+    ${hoursTable(hourly([r]))}
     ${r.pts.length > 1 ? `<svg class="chart" viewBox="0 0 300 80" preserveAspectRatio="none"><path d="M0 79${path}L300 79"/></svg>` : ''}
     <div class="actions"><button class="secondary" id="passShare">${esc(t('share'))}</button><button class="secondary" id="passClose">${esc(t('close'))}</button></div>
     <button class="link" id="passDelete">${esc(t('del'))}</button></div>`;
@@ -372,6 +577,7 @@ function openPass(r) {
 }
 async function share(text, button) {
   try {
+    if (await nativeShare(text)) return;
     if (navigator.share) return await navigator.share({ text });
     await navigator.clipboard.writeText(text);
     button.textContent = t('copied');
@@ -392,8 +598,8 @@ function renderFamily() {
     li.innerHTML = `<details ${open === r.name ? 'open' : ''}><summary><span class="pos">${i + 1}</span><span class="av" style="--c:${colorOf(r.name)}">${esc(r.name[0].toUpperCase())}</span>
       <span>${esc(r.name)}<small>${esc(t('totalLine', { km: fmt(r.total), s: r.stars }))}</small></span>
       <span>${starHtml(starsFor(r.today))}<small>${esc(t('todayKm', { km: fmt(r.today) }))}</small></span></summary>
-      <div class="more"><div class="badges">${Object.entries(r.badges).map(([k, on]) => `<span class="${on ? 'on' : ''}">${esc(t('b_' + k))}</span>`).join('')}</div>
-      <div class="list">${mine.length ? '' : `<p class="hint">${esc(t('noSessions'))}</p>`}</div>
+      <div class="more"><p class="hint">${esc(t('myLevel', { n: r.name }))}</p><div class="mini" role="radiogroup"></div><div class="badges">${Object.entries(r.badges).map(([k, on]) => `<span class="${on ? 'on' : ''}">${esc(t('b_' + k))}</span>`).join('')}</div>
+      ${hoursTable(hourly(mine))}<div class="list">${mine.length ? '' : `<p class="hint">${esc(t('noSessions'))}</p>`}</div>
       <button class="link rename">${esc(t('rename'))}</button>
       ${family.length > 1 ? `<button class="link remove">${esc(t('remove'))}</button>` : ''}</div></details>`;
     for (const s of mine.slice(0, 15)) {
@@ -403,6 +609,10 @@ function renderFamily() {
       b.onclick = () => openPass(s);
       li.querySelector('.list').append(b);
     }
+    radios(li.querySelector('.mini'), COLOR_KEYS.map((c, k) => [k, `<span hidden>${t(c)}</span>`, HEX[k]]), levelOf(r.name), (v) => {
+      levels[r.name] = v; save('levels', levels); override = null; renderFamily(); renderPlanner();
+    });
+    li.querySelectorAll('.mini button').forEach((b, k) => b.setAttribute('aria-label', t(COLOR_KEYS[k])));
     li.querySelector('details').ontoggle = (e) => { if (e.target.open) open = r.name; else if (open === r.name) open = null; };
     li.querySelector('.rename').onclick = () => { if (!live) rename(r.name); };
     const remove = li.querySelector('.remove');
@@ -422,12 +632,14 @@ $('addForm').onsubmit = (e) => {
   e.preventDefault();
   const n = $('name').value.trim().slice(0, 20);
   if (!n || family.includes(n)) return;
-  family.push(n); save('family', family); $('name').value = ''; renderFamily();
+  family.push(n); save('family', family); $('name').value = ''; renderFamily(); renderPlanner();
 };
 function rename(old) {
   const n = prompt(t('newName'), old)?.trim().slice(0, 20);
   if (!n || n === old || family.includes(n)) return false;
   family[family.indexOf(old)] = n;
+  if (old in levels) { levels[n] = levels[old]; delete levels[old]; save('levels', levels); }
+  skiers = skiers.map((x) => (x === old ? n : x)); save('skiers', skiers);
   for (const s of sessions) if (s.who === old) s.who = n;
   if (who === old) who = n;
   if (open === old) open = n;
@@ -453,7 +665,7 @@ let installEvent = null;
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 function renderInstall() {
   const box = $('install');
-  box.hidden = standalone || load('noInstall', false);
+  box.hidden = isNative || standalone || load('noInstall', false);
   if (box.hidden) return;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   box.innerHTML = `<img src="icons/icon-192.png" alt=""><p><strong>${esc(t('install'))}</strong>${installEvent ? '' : esc(t(ios ? 'installIos' : 'installOther'))}</p>
@@ -472,10 +684,11 @@ function renderAll() {
   makePicker($('welcomePick'));
   setStatus(statusKey);
   renderPlanner(); renderWeather(); renderInstall(); renderFamily(); renderSki();
+  $('wishResult').replaceChildren();
   if (routes.length) renderRoute();
 }
 show('route');
 renderAll();
 if (station) openStation(station);
 if (live) show('ski'); // a session was interrupted: one tap resumes it
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!isNative && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

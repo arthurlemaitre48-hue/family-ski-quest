@@ -1,9 +1,11 @@
 // run: node --test tests/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseWays, buildGraph, findRoutes } from '../js/route.js';
+import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
+import { groupSlopes, parseWish, scoreSlope } from '../js/slopes.js';
+import { follow, offRoute } from '../js/guide.js';
 import { newSession, addFix, toRecord } from '../js/track.js';
-import { starsFor, standing, exportCode, importCode } from '../js/game.js';
+import { starsFor, standing, exportCode, importCode, hourly } from '../js/game.js';
 import { keys } from '../js/i18n.js';
 
 const way = (id, tags, pts) => ({ id, tags, geometry: pts.map(([lat, lon]) => ({ lat, lon })) });
@@ -65,3 +67,42 @@ test('stars, ranking and sharing between phones', () => {
 });
 
 test('every English text has a French one', () => assert.deepEqual(keys(), []));
+
+test('understands a wish in French, English and Dutch', () => {
+  assert.deepEqual(parseWish('Je suis fatigué mais j’ai envie d’une rouge'), { color: 2, energy: 'tired', km: null, mood: null, moguls: null });
+  assert.equal(parseWish("I'm not tired, black please").energy, 'ok');
+  assert.equal(parseWish('ik ben moe, een blauwe').color, 1);
+  assert.equal(parseWish('10 km tranquille').km, 10);
+  assert.equal(parseWish('une rouge sans bosses').moguls, 'no');
+});
+
+test('a tired skier gets the gentle red with a cabin, not the steep moguls', () => {
+  const stats = (avg, max) => ({ avg, max, drop: 300 });
+  const tired = parseWish('fatigué, une rouge');
+  const gentle = scoreSlope({ diff: 2, len: 1.3 }, stats(23, 27), { kind: 'gondola', lifts: 1 }, tired);
+  const hard = scoreSlope({ diff: 2, len: 3, mogul: true }, stats(34, 48), { kind: 'drag_lift', lifts: 3 }, tired);
+  assert.ok(gentle.score > hard.score + 8);
+});
+
+test('the slope finder routes to the slope and back down', () => {
+  const G = buildGraph(resort), slopes = groupSlopes(resort);
+  const red = slopes.find((s) => s.diff === 3);
+  const found = slopeRouter(G, G.lifts[0].node, 3)(red);
+  assert.equal(found.route.steps[0].type, 'lift');
+  assert.ok(found.route.steps.some((s) => s.diff === 3));
+  assert.equal(found.access.lifts, 1);
+});
+
+test('guidance moves to the next step and notices a wrong turn', () => {
+  const steps = [{ line: [[45.3, 6.58], [45.31, 6.58]] }, { line: [[45.31, 6.58], [45.31, 6.6]] }];
+  assert.equal(follow(steps, 0, [45.305, 6.58]), 0);
+  assert.equal(follow(steps, 0, [45.3098, 6.58]), 1);
+  assert.equal(offRoute(steps, 0, [45.305, 6.59]), true);
+  assert.equal(offRoute(steps, 0, [45.305, 6.5801]), false);
+});
+
+test('speed by the hour adds sessions together', () => {
+  const rows = hourly([{ hours: { 10: { d: 4, t: 600, max: 40 } } }, { hours: { 10: { d: 2, t: 600, max: 55 }, 11: { d: 1, t: 200, max: 30 } } }]);
+  assert.deepEqual(rows[0], { h: 10, km: 6, avg: 18, max: 55 });
+  assert.equal(rows.length, 2);
+});

@@ -1,4 +1,6 @@
 import { parseWays } from './route.js';
+import { km } from './util.js';
+import { sample, steepness } from './slopes.js';
 
 const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const CACHE = 'fsq-stations';
@@ -18,13 +20,43 @@ async function getJson(url, options = {}, seconds = 40) {
   } finally { clearTimeout(timer); }
 }
 
-export async function geocode(q) {
-  const r = await getJson('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q), {}, 15);
-  return r[0] ? { name: r[0].display_name.split(',')[0], lat: +r[0].lat, lon: +r[0].lon } : null;
+const PHOTON = 'https://photon.komoot.io';
+
+function toStation(f) {
+  const p = f.properties, [lon, lat] = f.geometry.coordinates;
+  let radius = 7000;
+  if (p.extent) { // big ski areas need a wider circle
+    const [w, n, e, s] = p.extent;
+    radius = Math.round(Math.min(14, Math.max(6, km([s, w], [n, e]) / 2 + 1.5)) * 1000);
+  }
+  return { name: p.name, detail: [p.state || p.county, p.country].filter(Boolean).join(', '), lat, lon, radius, resort: p.osm_value === 'winter_sports' || p.osm_value === 'piste' };
 }
 
-async function overpass(lat, lon) {
-  const at = `(around:7000,${lat},${lon})`;
+/** every ski area and village in OpenStreetMap, resorts first */
+export async function searchStations(q, lang = 'en') {
+  const base = `${PHOTON}/api/?q=${encodeURIComponent(q)}&lang=${lang === 'fr' ? 'fr' : 'en'}`;
+  const answers = await Promise.allSettled([
+    getJson(base + '&limit=7&osm_tag=landuse:winter_sports&osm_tag=site:piste', {}, 10),
+    getJson(base + '&limit=5&osm_tag=place:city&osm_tag=place:town&osm_tag=place:village&osm_tag=place:hamlet&osm_tag=place:locality', {}, 10),
+  ]);
+  if (answers.every((a) => a.status === 'rejected')) {
+    const r = await getJson('https://nominatim.openstreetmap.org/search?format=json&limit=6&q=' + encodeURIComponent(q), {}, 15);
+    return r.map((x) => ({ name: x.display_name.split(',')[0], detail: x.display_name.split(',').slice(1).join(',').trim(), lat: +x.lat, lon: +x.lon, radius: 7000, resort: false }));
+  }
+  const out = [];
+  for (const s of answers.flatMap((a) => a.value?.features || []).filter((f) => f.properties.name).map(toStation)) {
+    if (!out.some((o) => o.name === s.name && km([o.lat, o.lon], [s.lat, s.lon]) < 10)) out.push(s);
+  }
+  return out;
+}
+
+export async function nearbyStations(lat, lon) {
+  const j = await getJson(`${PHOTON}/reverse?lat=${lat}&lon=${lon}&radius=150&limit=10&osm_tag=landuse:winter_sports`, {}, 12);
+  return j.features.filter((f) => f.properties.name).map(toStation);
+}
+
+async function overpass(lat, lon, radius) {
+  const at = `(around:${radius},${lat},${lon})`;
   const query = `[out:json][timeout:60];(way["piste:type"~"^(downhill|connection)$"]${at};way["aerialway"]${at};way["railway"="funicular"]${at};);out geom;`;
   let error;
   for (const url of MIRRORS) {
@@ -38,9 +70,9 @@ async function heights(points) {
   const chunks = [];
   for (let i = 0; i < points.length; i += 100) chunks.push(points.slice(i, i + 100));
   const out = [];
-  for (const c of chunks) {
-    const j = await getJson('https://api.open-meteo.com/v1/elevation?latitude=' + c.map((p) => p[0].toFixed(5)).join() + '&longitude=' + c.map((p) => p[1].toFixed(5)).join(), {}, 12);
-    out.push(...j.elevation);
+  for (let i = 0; i < chunks.length; i += 4) { // four at a time
+    const answers = await Promise.all(chunks.slice(i, i + 4).map((c) => getJson('https://api.open-meteo.com/v1/elevation?latitude=' + c.map((p) => p[0].toFixed(5)).join() + '&longitude=' + c.map((p) => p[1].toFixed(5)).join(), {}, 12)));
+    for (const j of answers) out.push(...j.elevation);
   }
   return out;
 }
@@ -58,8 +90,20 @@ async function addHeights(ways) {
   } catch { return false; }
 }
 
-export async function loadStation({ lat, lon }, fresh = false) {
-  const key = `https://station.local/${lat.toFixed(3)},${lon.toFixed(3)}`;
+const measured = new Map();
+/** real steepness of each slope, from terrain heights along it */
+export async function slopeStats(slopes) {
+  const todo = slopes.filter((s) => !measured.has(s.id)).map((s) => ({ id: s.id, points: sample(s.pts) }));
+  if (todo.length) {
+    const h = await heights(todo.flatMap((t) => t.points.map((x) => x.p)));
+    let i = 0;
+    for (const t of todo) { measured.set(t.id, steepness(t.points, h.slice(i, i + t.points.length))); i += t.points.length; }
+  }
+  return measured;
+}
+
+export async function loadStation({ lat, lon, radius = 7000 }, fresh = false) {
+  const key = `https://station.local/v2/${lat.toFixed(3)},${lon.toFixed(3)},${radius}`;
   let cache;
   try {
     cache = await caches.open(CACHE);
@@ -69,7 +113,7 @@ export async function loadStation({ lat, lon }, fresh = false) {
       if (Date.now() - saved.at < 14 * 864e5) return saved.ways;
     }
   } catch { /* no cache available */ }
-  const ways = parseWays((await overpass(lat, lon)).elements);
+  const ways = parseWays((await overpass(lat, lon, radius)).elements);
   const complete = await addHeights(ways);
   if (ways.length && complete) try { await cache.put(key, new Response(JSON.stringify({ at: Date.now(), ways }))); } catch { /* full */ }
   return ways;

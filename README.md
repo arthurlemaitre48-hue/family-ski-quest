@@ -1,6 +1,6 @@
 # Family Ski Quest
 
-Ski routes for your level, GPS session tracking and a family star game. English and French.
+Ski stations anywhere in the world, the right slope for how you feel, GPS tracking and a family star game. English and French.
 
 **Open it:** https://arthurlemaitre48-hue.github.io/family-ski-quest/
 
@@ -8,8 +8,18 @@ Ski routes for your level, GPS session tracking and a family star game. English 
 - **iPhone:** open the link in Safari, tap Share, then "Add to Home Screen".
 - **Android:** open the link in Chrome, tap the menu, then "Add to Home screen".
 
+## Android app: tracking with the screen off
+Download [ski-quest.apk](https://github.com/arthurlemaitre48-hue/family-ski-quest/releases/download/android/ski-quest.apk) on the phone, open it and allow the install. It is built by GitHub from this code after every change. It is signed with a test key and is not on the Play Store. If an update refuses to install, share your scores first, uninstall, then install again.
+
+## What it does
+- Finds any station with a search, or the ones around you.
+- "Tired, but I fancy a red": ranks the real slopes by steepness, length, lift and moguls, then guides you there.
+- Speed, average and top speed, hour by hour.
+- Voice in your earphones: next step, new star, every 5 km.
+
 ## Good to know
-- Keep the app open while skiing. A web app cannot read GPS while the phone is locked: use **Pocket mode** (black screen).
+- In a browser, keep the app open while skiing. A web app cannot read GPS while the phone is locked: use **Pocket mode** (black screen). iPhone has no screen-off tracking here.
+- Steepness is estimated from terrain data. It can be off on short or narrow slopes.
 - Routes come from OpenStreetMap. It does not know which slopes are open or safe today. Follow the station's signs.
 - Scores stay on your phone. Family members share them with a code.
 
