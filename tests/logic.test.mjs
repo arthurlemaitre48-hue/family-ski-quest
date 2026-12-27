@@ -151,6 +151,12 @@ test('the phone recorder file is read line by line', () => {
   assert.equal(b.speed, null);
 });
 
+test('a line cut off by a dying phone is dropped, not read as a point', () => {
+  const full = '1767000000000,45.3000000,6.5800000,4.00,2000.00,9.00,0.50,2000.00';
+  const text = `17670${full}\n1767000000000,45.3${full}\n\0\0\0\0\n${full}\n`;
+  assert.deepEqual(parseFixes(text).map((f) => f.t), [1767000000000]);
+});
+
 test('how far behind the family, and the day challenges', () => {
   const now = Date.now();
   const s = (who, dist, runs) => ({ id: who, who, start: now, dist, drop: 500, runs, lifts: 2, time: 100, max: 30, pts: [] });

@@ -22,8 +22,11 @@ if (step === 'web') {
   cpSync('native', 'android/app/src/main/java/be/familyskiquest/app', { recursive: true });
   const manifest = 'android/app/src/main/AndroidManifest.xml';
   edit(manifest, /<\/application>/, `    <service android:name=".SkiTrackerService" android:exported="false" android:foregroundServiceType="location" />
+    <receiver android:name=".SkiBootReceiver" android:exported="false">
+        <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+    </receiver>
     </application>`);
-  const permissions = ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION', 'POST_NOTIFICATIONS', 'WAKE_LOCK', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'];
+  const permissions = ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION', 'POST_NOTIFICATIONS', 'WAKE_LOCK', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'RECEIVE_BOOT_COMPLETED'];
   edit(manifest, /<\/manifest>/, `${permissions.map((p) => `    <uses-permission android:name="android.permission.${p}" />`).join('\n')}
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 </manifest>`);

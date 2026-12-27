@@ -1,6 +1,7 @@
 package be.familyskiquest.app;
 
 import android.Manifest;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -79,7 +80,8 @@ public class SkiTrackerPlugin extends Plugin {
                 .putExtra("title", call.getString("title", "Ski Quest"))
                 .putExtra("text", call.getString("text", ""))
                 .putExtra("finish", call.getString("finish", "Finish"))
-                .putExtra("stopped", call.getString("stopped", "Tracking stopped. Tap to carry on."));
+                .putExtra("stopped", call.getString("stopped", "Tracking stopped. Tap to carry on."))
+                .putExtra("gpsOff", call.getString("gpsOff", "Location is off. Turn it on, or your day is not recorded."));
         try {
             ContextCompat.startForegroundService(getContext(), intent);
             call.resolve();
@@ -92,6 +94,7 @@ public class SkiTrackerPlugin extends Plugin {
     public void stop(PluginCall call) {
         SkiTrackerService.prefs(getContext()).edit().remove("session").apply();
         getContext().stopService(new Intent(getContext(), SkiTrackerService.class));
+        getContext().getSystemService(NotificationManager.class).cancel(SkiTrackerService.ID + 1); // no warning about a finished day
         call.resolve();
     }
 
@@ -141,7 +144,7 @@ public class SkiTrackerPlugin extends Plugin {
     public void status(PluginCall call) {
         PowerManager power = getContext().getSystemService(PowerManager.class);
         JSObject result = new JSObject();
-        result.put("recording", SkiTrackerService.running);
+        result.put("recording", SkiTrackerService.running && !SkiTrackerService.blind);
         result.put("restricted", !power.isIgnoringBatteryOptimizations(getContext().getPackageName()));
         result.put("finish", finishAsked);
         finishAsked = false;

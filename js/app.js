@@ -13,7 +13,7 @@ import { STAR_KM, factor, starGates, starsFor, standing, exportCode, importCode,
 const $ = (id) => document.getElementById(id);
 const L = window.L;
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem('fsq.' + k)) ?? d; } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem('fsq.' + k, JSON.stringify(v)); } catch { /* full or private */ } };
+const save = (k, v) => { try { localStorage.setItem('fsq.' + k, JSON.stringify(v)); return true; } catch { return false; /* full or private */ } };
 const COLORS = ['var(--green)', 'var(--blue)', 'var(--red)', 'var(--black)', 'var(--black)'];
 const HEX = ['#168a47', '#1763d6', '#d9282f', '#161a21', '#161a21'];
 const PEOPLE = ['#ff5a14', '#1763d6', '#168a47', '#8b3fc4', '#d9282f', '#0a8790', '#b0670a', '#161a21'];
@@ -670,7 +670,7 @@ function onFixes(fixes, offset) {
 
 function onTrackError(kind) {
   stateKey = kind === 'denied' ? 'sDenied' : 'sGps';
-  if (kind === 'denied' && live && !live.pts.length) { // nothing recorded: do not pretend a day is running
+  if (kind === 'denied' && live && !finishing && !live.off && !live.pts.length) { // nothing recorded: do not pretend a day is running
     tracking?.stop(); tracking = null; live = null; save('live', null);
     return renderSki();
   }
@@ -679,7 +679,7 @@ function onTrackError(kind) {
 function listen() {
   if (!isNative) { tracking?.stop(); tracking = null; }
   revivedAt = Date.now();
-  tracking ||= startTracking({ session: live.id, offset: live.off || 0, note: { ...noteTexts(), stopped: t('stoppedNote') } }, onFixes, onTrackError);
+  tracking ||= startTracking({ session: live.id, offset: live.off || 0, note: { ...noteTexts(), stopped: t('stoppedNote'), gpsOff: t('gpsOffNote') } }, onFixes, onTrackError);
 }
 function startSession() {
   if (!isNative && !navigator.geolocation) { stateKey = 'sNoGps'; return renderLive(); }
@@ -688,22 +688,37 @@ function startSession() {
   if (guide) say(t('sayNext', { x: stepLabel(guide.steps[guide.idx]) }));
   listen(); if (!isNative) stayAwake(); renderSki(); checkBattery();
 }
+/** storage full: older days keep their numbers and lose their map line, so that today fits */
+function saveSessions() {
+  while (!save('sessions', sessions)) {
+    const old = sessions.slice(0, -1).find((s) => s.pts?.length);
+    if (!old) return false;
+    old.pts = [];
+  }
+  return true;
+}
+const stationWait = () => Promise.race([stationReady, new Promise((r) => setTimeout(r, 8000))]);
 async function stopSession() {
   if (!live || finishing) return;
   finishing = true; renderSki();
-  if (!tracking) listen();
-  try { await tracking.stop(); } catch { /* keep what we have */ }
+  // nothing read yet ("Finish" on the notification): wait for the lifts before going through the day
+  if (!tracking) { await stationWait(); if (!tracking) listen(); }
+  let complete = false;
+  try { complete = await tracking.stop(); } catch { /* keep what we have */ }
   tracking = null;
   wake?.release().catch(() => {}); wake = null;
   const record = toRecord(live), id = live.id;
-  live = null; save('live', null); lastSpeed = 0; lastAcc = null; stateKey = 'sWait';
+  // the day is stored first: only then may the running copy and the recorder's file go
+  let stored = true;
+  if (record.dist >= 0.1) { sessions = [...sessions.filter((x) => x.id !== id), record]; stored = saveSessions(); }
+  live = null; if (stored) save('live', null); lastSpeed = 0; lastAcc = null; stateKey = 'sWait';
   guide = null; save('guide', null);
   finishing = false;
-  if (record.dist >= 0.1) { sessions.push(record); save('sessions', sessions); renderSki(); openRecap(record); }
+  if (record.dist >= 0.1) { renderSki(); openRecap(record); }
   else { stateKey = 'tooShort'; renderSki(); }
-  tracker?.clear({ session: id });
+  if (stored && complete) tracker?.clear({ session: id });
 }
-const askFinish = () => { if (live && confirm(t('confirmStop'))) stopSession(); };
+const askFinish = () => { if (live && !finishing && confirm(t('confirmStop'))) stopSession(); };
 $('go').onclick = () => (live ? askFinish() : startSession());
 
 async function checkBattery() {
@@ -730,9 +745,9 @@ async function lookAfterTracking() {
 /** the app was closed or reloaded during a ski day: carry on where it was */
 async function resume() {
   const status = await checkBattery();
-  if (!live) { if (status.recording) tracker.stop(); return; }
+  if (!live) { tracker?.stop(); return; }
   show('ski');
-  await Promise.race([stationReady, new Promise((r) => setTimeout(r, 8000))]);
+  await stationWait();
   if (!live) return;
   const old = staleDay();
   spokenKm = Math.floor(live.dist / 5);

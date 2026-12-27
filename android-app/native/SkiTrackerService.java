@@ -28,6 +28,7 @@ import androidx.core.app.ServiceCompat;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
@@ -38,11 +39,14 @@ import java.util.Locale;
 public class SkiTrackerService extends Service implements LocationListener, SensorEventListener {
     static final String FINISH = "be.familyskiquest.FINISH";
     private static final String CHANNEL = "ski-day";
-    private static final int ID = 7;
+    private static final String ALERTS = "ski-alert";
+    static final int ID = 7; // ID + 1 is the "something is wrong" notification
     private static final long MAX_MS = 16 * 3600_000L; // forgotten sessions stop by themselves
 
     static volatile Runnable onFix;
     static volatile boolean running;
+    /** restarted by Android and no position since: it may be denied to us without any error */
+    static volatile boolean blind;
 
     private HandlerThread thread;
     private PowerManager.WakeLock lock;
@@ -99,6 +103,7 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
                     .putString("text", intent.getStringExtra("text"))
                     .putString("finish", intent.getStringExtra("finish"))
                     .putString("stopped", intent.getStringExtra("stopped"))
+                    .putString("gpsOff", intent.getStringExtra("gpsOff"))
                     .apply();
         }
         // intent is null when Android restarts us after killing the app: carry on with the same day
@@ -107,8 +112,13 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
             int type = Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0;
             ServiceCompat.startForeground(this, ID, notification(this), type);
         } catch (Exception e) {
+            // already recording: only the refresh was refused, so do not stop what works
+            if (running && wanted != null) {
+                session = wanted;
+                return START_STICKY;
+            }
             // Android 14+ may refuse to restart location tracking from the background
-            if (wanted != null) tellStopped();
+            if (wanted != null) tellStopped(this);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -119,25 +129,38 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
         session = wanted;
         getSystemService(NotificationManager.class).cancel(ID + 1);
         if (!listen()) {
-            tellStopped();
+            tellStopped(this);
             stopSelf();
             return START_NOT_STICKY;
         }
         running = true;
+        blind = intent == null;
+        // still nothing after two minutes: ask for one tap, which starts it again from the screen
+        if (blind) new Handler(thread.getLooper()).postDelayed(() -> { if (blind) tellStopped(this); }, 120_000L);
         return START_STICKY;
     }
 
     /** the day is not over but nothing is being recorded: one tap opens the app, which starts it again */
-    private void tellStopped() {
+    static void tellStopped(Context context) {
+        alert(context, "stopped", "Tracking stopped. Tap to carry on.");
+    }
+
+    /** rings and vibrates: the phone is in a pocket, and a silent line would be seen in the evening */
+    private static void alert(Context context, String key, String fallback) {
         try {
-            notification(this); // makes sure the channel exists
-            SharedPreferences p = prefs(this);
-            PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            NotificationChannel channel = new NotificationChannel(ALERTS, "Tracking problems", NotificationManager.IMPORTANCE_HIGH);
+            channel.enableVibration(true);
+            manager.createNotificationChannel(channel);
+            SharedPreferences p = prefs(context);
+            String text = p.getString(key, fallback);
+            PendingIntent open = PendingIntent.getActivity(context, 2, new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            getSystemService(NotificationManager.class).notify(ID + 1, new NotificationCompat.Builder(this, CHANNEL)
+            manager.notify(ID + 1, new NotificationCompat.Builder(context, ALERTS)
                     .setSmallIcon(R.drawable.ic_stat_ski)
                     .setContentTitle(p.getString("title", "Ski Quest"))
-                    .setContentText(p.getString("stopped", "Tracking stopped. Tap to carry on."))
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                     .setContentIntent(open)
                     .setAutoCancel(true)
                     .build());
@@ -146,8 +169,27 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
         }
     }
 
+    /** the phone died or was restarted in the middle of a day: nothing records until the app is opened */
+    static void afterReboot(Context context) {
+        SharedPreferences p = prefs(context);
+        if (p.getString("session", null) != null && System.currentTimeMillis() - p.getLong("started", 0) < MAX_MS) tellStopped(context);
+    }
+
+    /** a phone that died while writing leaves half a line: the next point must not be glued to it */
+    private void endLastLine() {
+        try (RandomAccessFile file = new RandomAccessFile(trackFile(this, session), "rw")) {
+            long length = file.length();
+            if (length == 0) return;
+            file.seek(length - 1);
+            if (file.read() != '\n') file.write('\n');
+        } catch (IOException ignored) {
+            // unreadable: the web code skips lines it cannot understand
+        }
+    }
+
     private boolean listen() {
         if (thread != null) return true;
+        endLastLine();
         thread = new HandlerThread("ski-gps");
         thread.start();
         try {
@@ -167,6 +209,10 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
 
     @Override
     public void onLocationChanged(Location l) {
+        if (blind) {
+            blind = false;
+            getSystemService(NotificationManager.class).cancel(ID + 1);
+        }
         String line = String.format(Locale.US, "%d,%.7f,%.7f,%s,%s,%s,%s,%s\n",
                 l.getTime(), l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? number(l.getAccuracy()) : "",
@@ -201,10 +247,15 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
     public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     @Override
-    public void onProviderEnabled(String provider) {}
+    public void onProviderEnabled(String provider) {
+        if (LocationManager.GPS_PROVIDER.equals(provider)) getSystemService(NotificationManager.class).cancel(ID + 1);
+    }
 
     @Override
-    public void onProviderDisabled(String provider) {}
+    public void onProviderDisabled(String provider) {
+        // location switched off (a button pressed in the pocket, a battery saver): no error, just no more points
+        if (LocationManager.GPS_PROVIDER.equals(provider)) alert(this, "gpsOff", "Location is off. Turn it on, or your day is not recorded.");
+    }
 
     @Override
     public void onStatusChanged(String provider, int status, Bundle extras) {}
