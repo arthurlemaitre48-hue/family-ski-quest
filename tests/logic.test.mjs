@@ -217,3 +217,14 @@ test('terrain pictures are read pixel by pixel', async () => {
   assert.deepEqual([width, channels], [2, 3]);
   assert.deepEqual([...px], [128, 10, 0, 128, 20, 0, 128, 15, 0, 128, 25, 0]);
 });
+
+test('a descent with a poor GPS signal and no barometer still counts', () => {
+  const S = newSession('A', 1.8e12);
+  let t = S.start, lat = 45.3, alt = 2400;
+  const go = (seconds, acc) => {
+    for (let i = 0; i < seconds; i++) { t += 1000; lat += 10 / 111200; alt -= 2; addFix(S, { p: [lat, 6.58], alt, t, speed: 10, acc }); }
+  };
+  go(30, 5);
+  go(220, 28); // trees, a pocket: 2.5 km in all
+  assert.ok(S.dist > 2.2, `counted only ${S.dist} km of 2.5`);
+});

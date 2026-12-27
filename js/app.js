@@ -798,7 +798,7 @@ function openRecap(r) {
   $('passMerge').onsubmit = (e) => {
     e.preventDefault();
     try {
-      sessions = importCode(e.target.querySelector('input').value, sessions); save('sessions', sessions);
+      sessions = imported(e.target.querySelector('input').value); save('sessions', sessions);
       renderFamily(); openRecap(r); $('passMsg').textContent = t('merged');
     } catch { $('passMsg').textContent = t('badCode'); }
   };
@@ -827,6 +827,8 @@ async function share(text, button) {
 
 /* ---------- family ---------- */
 let open = null;
+/** my own message pasted back must not count the day I am skiing a second time */
+const imported = (text) => importCode(text, sessions).filter((x) => x.id !== live?.id);
 async function readClipboard() {
   try { if (clipboard) return (await clipboard.read()).value || ''; } catch { /* try the web way */ }
   try { return await navigator.clipboard.readText(); } catch { return null; }
@@ -836,7 +838,7 @@ async function addFromClipboard() {
   const text = await readClipboard();
   if (text === null) return 'pasteHere';
   if (!text.includes('SKIQ:')) return 'noClip';
-  try { sessions = importCode(text, sessions); } catch { return 'badCode'; }
+  try { sessions = imported(text); } catch { return 'badCode'; }
   save('sessions', sessions); renderFamily();
   return 'merged';
 }
@@ -848,6 +850,7 @@ $('addTheirs').onclick = async () => {
 $('reward').oninput = (e) => { save('reward', e.target.value.slice(0, 40)); renderGoal(); };
 function renderGoal() {
   const total = family.reduce((a, n) => a + standing(n, sessions).total, 0), goal = (Math.floor(total / 100) + 1) * 100, reward = load('reward', '');
+  if (document.activeElement !== $('reward')) $('reward').value = reward;
   $('goalFill').style.width = `${total % 100}%`;
   const reached = goal - 100 >= 100 && total - (goal - 100) < 30 ? t('goalReached', { b: goal - 100 }) + ' ' : '';
   $('goalLine').textContent = reached + t(reward ? 'goalReward' : 'goalLine', { a: fmt(total), b: goal, r: reward });
@@ -931,7 +934,7 @@ $('send').onclick = () => {
 $('mergeForm').onsubmit = (e) => {
   e.preventDefault();
   try {
-    sessions = importCode($('code').value, sessions); save('sessions', sessions);
+    sessions = imported($('code').value); save('sessions', sessions);
     $('code').value = ''; $('mergeMsg').textContent = t('merged'); renderFamily();
   } catch { $('mergeMsg').textContent = t('badCode'); }
 };

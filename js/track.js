@@ -96,6 +96,8 @@ function takeBack(S, since) {
     if (e.key) { S.colors[e.diff] -= e.step; if (run) run.on[e.key] -= e.step; }
     if (run) { run.d -= e.step; run.sec -= e.sec; run.max = e.before[3]; }
   }
+  S.dist = Math.max(0, S.dist); S.time = Math.max(0, S.time); S.drop = Math.max(0, S.drop);
+  for (const h of Object.values(S.hours)) h.d = Math.max(0, h.d);
   if (run && run.d < 0.01) S.run = null;
   S.leg = S.run?.d || 0;
   S.runs = S.segs.length + (S.run && S.run.d >= 0.15 ? 1 : 0);
@@ -134,6 +136,7 @@ function onCable(trail, t, mapped) {
     if (w.length < W * 0.8 || w.at(-1).t - w[0].t < (W - 3) * 1000) return false;
     const V = mean(w.map((x) => x.v));
     if (V < 12 || V > 50) return false;
+    if (!needLift && w.some((x) => x.h == null)) return false;
     if (needLift && mean(w.map((x) => +(x.near === 2))) < 0.85) return false;
     const a = middle(w.slice(0, 5).map((x) => [0, ...x.p])).slice(1), b = middle(w.slice(-5).map((x) => [0, ...x.p])).slice(1);
     if (km(a, b) < (V / 3600) * (W - 5) * 0.85) return false;
@@ -150,8 +153,8 @@ function onCable(trail, t, mapped) {
 
 /** a car or bus: faster than skis can keep going on so little slope */
 function onRoad(S, t) {
-  const w = since(S.trail, t, 60);
-  if (w.length < 30 || w.at(-1).t - w[0].t < 40000 || w.some((x) => x.h == null)) return false;
+  const w = since(S.trail, t, 60).filter((x) => x.h != null);
+  if (w.length < 30 || w.at(-1).t - w[0].t < 40000) return false;
   if (mean(w.map((x) => +!!x.near)) > 0.8) return false; // a flat stretch of chair or gondola
   const onSlope = mean(w.map((x) => +x.piste));
   const moving = w.filter((x) => x.v > 8);
@@ -173,13 +176,13 @@ function onRoad(S, t) {
   if (V > 32 && grade < 0.06) return true;
   if (V > 42 && grade < 0.09) return true;
   if (V > 60 && grade < 0.12) return true;
-  return S.onMap && onSlope < 0.15 && V > 24 && grade < 0.1;
+  return S.onMap && onSlope < 0.15 && V > 32 && grade < 0.1;
 }
 
 /** half a minute going down more than 16 %: skis, not wheels */
 function steeperThanAnyRoad(trail, t) {
-  const w = since(trail, t, 30);
-  if (w.length < 20 || w.some((x) => x.h == null)) return false;
+  const w = since(trail, t, 30).filter((x) => x.h != null);
+  if (w.length < 20) return false;
   const path = (mean(w.map((x) => x.v)) / 3.6) * ((w.at(-1).t - w[0].t) / 1000);
   return path > 100 && (mean(w.slice(0, 4).map((x) => x.h)) - mean(w.slice(-4).map((x) => x.h))) / path > 0.16;
 }
@@ -190,7 +193,7 @@ function steeperThanAnyRoad(trail, t) {
  */
 export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
   if (fix.acc != null && fix.acc > 35) return 'weak';
-  S.log ||= []; S.held ||= []; S.trail ||= []; S.fallen ||= 0; S.veh ||= 0; S.liftEnd ||= 0; S.liftDist ??= -1; // older saved sessions
+  S.log ||= []; S.held ||= []; S.trail ||= []; S.fallen ||= 0; S.veh ||= 0; S.liftEnd ||= 0; S.liftDist ??= -1; S.peak ??= S.ref ?? 0; // older saved sessions
   const last = S.last;
   if (!last) { S.last = fix; S.seen = S.end = fix.t; climb(S, fix); return 'wait'; }
   const dt = (fix.t - last.t) / 1000;
@@ -225,7 +228,7 @@ export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
     // position maths only when there is no chip speed, or it reads zero while good positions keep moving
     const acc = fix.acc ?? 0;
     maths = chip == null ? acc <= 20 : mid > 15 && acc <= 15;
-    v = maths ? Math.min(measured, mid) : chip || 0;
+    v = maths ? (dt < 3 ? Math.min(measured, mid) : measured) : chip || 0;
   }
   const jolt = Math.abs(v - S.v) / dt;
   S.v = v;
@@ -234,7 +237,7 @@ export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
   climb(S, fix);
   const near = nearLift(fix.p), slope = slopeAt(fix.p);
   if (slope) S.onMap = true;
-  S.trail = [...since(S.trail || [], fix.t, 125), { t: fix.t, p: fix.p, v, h: S.h ?? null, near, piste: !!slope }];
+  S.trail = [...since(S.trail || [], fix.t, 125), { t: fix.t, p: fix.p, v, h: fix.baro != null || (fix.alt != null && !(fix.acc > 20)) ? S.h ?? null : null, near, piste: !!slope }];
 
   {
     if (onRoad(S, fix.t)) { if (!S.veh || fix.t - S.veh > 300000) takeBack(S, fix.t - 120000); S.veh = fix.t; }
@@ -274,9 +277,9 @@ export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
     S.held = [];
   }
   S.vs = [...(S.vs || []), v].slice(-5);
-  let still = v < 6 || median(S.vs) < 6; // one stray speed reading is not movement
+  let still = v < 6 || (dt < 3 && median(S.vs) < 6); // one stray speed reading is not movement
   if (!still && v < 8 && fix.baro != null) { // walking pace and no descent: walking
-    const w = since(S.trail, fix.t, 30);
+    const w = since(S.trail, fix.t, 30).filter((x) => x.h != null);
     if (w.length > 15 && w[0].h - w.at(-1).h < 0.03 * (mean(w.map((x) => x.v)) / 3.6) * 30) still = true;
   }
   if (still) {
