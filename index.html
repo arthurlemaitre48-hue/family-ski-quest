@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Family Ski Quest</title>
+<meta name="description" content="Find a ski route for your level, track your day and collect stars with your family.">
+<meta name="theme-color" content="#0E2340">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ski Quest">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="route">
+
+<div id="mapwrap">
+  <div id="map"></div>
+  <button id="stationBtn" class="float"></button>
+  <div class="tools">
+    <button id="locate" class="float round"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button id="expand" class="float round"><svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+  </div>
+</div>
+
+<main>
+  <section id="view-route" class="view">
+    <div id="install" class="install" hidden></div>
+    <p id="status" class="status" role="status"></p>
+
+    <div id="welcome">
+      <h1 data-i18n="where"></h1>
+      <div id="welcomePick"></div>
+    </div>
+
+    <div id="planner" hidden>
+      <div id="weather" class="weather" hidden></div>
+
+      <h2 data-i18n="level"></h2>
+      <div id="levels" class="discs" role="radiogroup"></div>
+      <p id="greenNote" class="hint" data-i18n="noGreen" hidden></p>
+
+      <h2 data-i18n="mood"></h2>
+      <div id="moods" class="seg" role="radiogroup"></div>
+      <p id="moodHint" class="hint"></p>
+
+      <h2 data-i18n="far"></h2>
+      <div id="dists" class="seg num" role="radiogroup"></div>
+
+      <h2><label for="from" data-i18n="from"></label></h2>
+      <select id="from"></select>
+
+      <button id="find" class="primary" data-i18n="find"></button>
+      <div id="result"></div>
+    </div>
+  </section>
+
+  <section id="view-ski" class="view">
+    <div id="who" class="chips" role="radiogroup"></div>
+    <div class="speedo"><b id="speed">0</b><span data-i18n="kmh"></span></div>
+    <p id="state" class="state" role="status"></p>
+    <dl class="trio">
+      <div><dd id="liveKm">0.0</dd><dt data-i18n="km"></dt></div>
+      <div><dd id="liveRuns">0</dd><dt data-i18n="runs"></dt></div>
+      <div><dd id="liveDrop">0</dd><dt data-i18n="descent"></dt></div>
+    </dl>
+    <button id="go" class="primary"></button>
+    <button id="pocketBtn" class="secondary" data-i18n="pocket" hidden></button>
+    <div id="myRun"></div>
+    <p id="toStar" class="center"></p>
+    <p id="lockNote" class="hint center"></p>
+    <label class="link"><span data-i18n="gpx"></span><input type="file" id="gpx" accept=".gpx" hidden></label>
+  </section>
+
+  <section id="view-family" class="view">
+    <header class="row"><h1 data-i18n="today"></h1><button id="lang" class="link" data-i18n="language"></button></header>
+    <div id="familyRun"></div>
+    <p class="hint" data-i18n="rules"></p>
+    <h2 data-i18n="ranking"></h2>
+    <ol id="board"></ol>
+    <form id="addForm" class="inline"><input id="name" maxlength="20" autocomplete="off" data-i18n-ph="addPh"><button class="secondary" data-i18n="add"></button></form>
+    <h2 data-i18n="goal"></h2>
+    <div class="bar"><i id="goalFill"></i></div>
+    <p id="goalLine"></p>
+    <h2 data-i18n="phones"></h2>
+    <p class="hint" data-i18n="phonesHint"></p>
+    <button id="send" class="secondary" data-i18n="send"></button>
+    <form id="mergeForm" class="inline"><input id="code" autocomplete="off" data-i18n-ph="paste"><button class="secondary" data-i18n="merge"></button></form>
+    <p id="mergeMsg" class="hint" role="status"></p>
+  </section>
+</main>
+
+<nav>
+  <button data-view="route"><svg viewBox="0 0 24 24"><path d="M6 19c0-7 12-5 12-12M6 19h.01M18 7h.01"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/></svg><span data-i18n="tabRoute"></span></button>
+  <button data-view="ski"><svg viewBox="0 0 24 24"><path d="M3 17l15 5M5 13l16 5M13 4.5h.01M9 8l4 1 2 3 3 1M13 9l-3 5 4 2"/></svg><span data-i18n="tabSki"></span></button>
+  <button data-view="family"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.5-4.2 6.1-.8z"/></svg><span data-i18n="tabFamily"></span></button>
+</nav>
+
+<div id="pocket" hidden>
+  <b id="pSpeed">0</b>
+  <p><span id="pKm">0.0</span> km</p>
+  <button id="unlock"><span data-i18n="holdUnlock"></span><i></i></button>
+</div>
+
+<dialog id="stationDlg">
+  <header class="row"><h2 data-i18n="pick"></h2><button class="link" data-close data-i18n="close"></button></header>
+  <div id="dlgPick"></div>
+</dialog>
+
+<dialog id="sheet"></dialog>
+
+<template id="picker">
+  <form class="inline search"><input type="search" enterkeyhint="search" data-i18n-ph="search"><button class="secondary" aria-label="OK">OK</button></form>
+  <button type="button" class="link nearMe" data-i18n="nearShort"></button>
+  <ul class="presets"></ul>
+</template>
+
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

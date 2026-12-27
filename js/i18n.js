@@ -1,0 +1,71 @@
+const S = {
+  en: {
+    tabRoute: 'Route', tabSki: 'Ski', tabFamily: 'Family',
+    where: 'Where are you skiing?', search: 'Station or village', near: 'Stations near me', nearShort: 'Use my position', change: 'Change station', pick: 'Choose a station', reload: 'Reload slopes',
+    loading: 'Loading slopes and lifts…', searching: 'Searching…', notFound: 'Station not found. Try the village name.', noData: 'No ski slopes found there. Try another name.', netError: 'Could not load. Check your internet and try again.',
+    loaded: '{p} slopes and {l} lifts', temp: '{t}°', fresh: '{n} cm fresh snow', depth: '{n} cm on the ground', wind: 'wind {n} km/h', model: 'Forecast estimate, not the station report.',
+    level: 'Your level', green: 'Green', blue: 'Blue', red: 'Red', black: 'Black', noGreen: 'No green slopes here, so beginner uses blue.',
+    mood: 'Your mood', chill: 'Chill', fast: 'Fast', explore: 'Explore', chillHint: 'The gentlest slopes.', fastHint: 'The steepest slopes your level allows.', exploreHint: 'As many different slopes as possible.',
+    far: 'How far?', from: 'Start from', autoStart: 'Best lift near the village', meStart: 'Lift closest to me',
+    find: 'Find my route', finding: 'Looking for your route…', again: 'Try another', ski: 'Ski this route',
+    none: 'No loop at your level from there. Try another start lift.', needs: 'No loop at your level from there. It needs {c} slopes, so only go if you are ready.',
+    summary: 'About {t}', down: '{n} m of climbing by lift', lifts: '{n} lifts', unnamed: 'Slope', unnamedLift: 'Lift',
+    warn: 'The map does not know what is closed today. Check the station boards and follow the signs.',
+    start: 'Start skiing', stop: 'Finish session', pocket: 'Pocket mode', sWait: 'Press start at the top of your first run.', sGps: 'Looking for GPS…', sWeak: 'Weak GPS signal…', sDenied: 'Location is blocked. Allow it in your phone settings.', sSki: 'Skiing', sLift: 'On the lift', sStill: 'Standing still', sNoGps: 'This phone has no GPS access.',
+    km: 'km', kmh: 'km/h', runs: 'runs', descent: 'm down', max: 'top speed', avg: 'average', minutes: 'min skiing',
+    toStar: '{n} km to your next star', allStars: 'Five stars today. Enjoy your hot chocolate.',
+    lockNote: 'Keep the app open. Locking the phone pauses GPS, so use pocket mode.', noWake: 'Set your screen lock to “Never” while you ski.',
+    holdUnlock: 'Hold to unlock', confirmStop: 'Finish this session?', tooShort: 'Less than 100 m skied, so nothing was saved.',
+    gpx: 'Import a GPX file from a watch', gpxBad: 'No timed ski track in that file.',
+    review: 'Your session', share: 'Share', close: 'Close', del: 'Delete', confirmDel: 'Delete this session?',
+    shareText: '{who} skied {km} km, top speed {max} km/h. {stars}',
+    today: 'Today’s run', ranking: 'Ranking', totalLine: '{km} km, {s} stars', todayKm: '{km} km today',
+    goal: 'Family goal', goalLine: '{a} of {b} km together',
+    rules: 'Stars per day: 5, 10, 20, 30 and 45 km. Only distance counts, never speed.',
+    addPh: 'First name', add: 'Add', rename: 'Rename', newName: 'First name', remove: 'Remove from family', confirmRemove: 'Remove {n} and all their sessions?',
+    badges: 'Badges', history: 'Sessions', noSessions: 'No sessions yet.',
+    b_first: 'First tracks', b_early: 'Early bird', b_ten: '10 km day', b_drop: '2000 m down', b_marathon: 'Ski marathon', b_three: 'Three days',
+    phones: 'Each on your own phone?', phonesHint: 'Send your scores to the family chat. One person pastes them here.', send: 'Send my scores', paste: 'Paste scores', merge: 'Add scores', copied: 'Copied', merged: 'Scores added', badCode: 'That code does not work. Copy the whole message.',
+    install: 'Put it on your home screen', installIos: 'In Safari, tap the Share button, then “Add to Home Screen”.', installAndroid: 'Add', installOther: 'Open your browser menu and tap “Add to Home screen”.', later: 'Later',
+    locate: 'Show me', expand: 'Bigger map', driving: 'Finish the session before you get in a car.', me: 'Me', language: 'Français',
+  },
+  fr: {
+    tabRoute: 'Parcours', tabSki: 'Skier', tabFamily: 'Famille',
+    where: 'Tu skies où ?', search: 'Station ou village', near: 'Stations près de moi', nearShort: 'Utiliser ma position', change: 'Changer de station', pick: 'Choisis une station', reload: 'Recharger les pistes',
+    loading: 'Chargement des pistes et remontées…', searching: 'Recherche…', notFound: 'Station introuvable. Essaie le nom du village.', noData: 'Aucune piste trouvée ici. Essaie un autre nom.', netError: 'Chargement impossible. Vérifie internet et réessaie.',
+    loaded: '{p} pistes et {l} remontées', temp: '{t}°', fresh: '{n} cm de neige fraîche', depth: '{n} cm au sol', wind: 'vent {n} km/h', model: 'Estimation météo, pas le bulletin de la station.',
+    level: 'Ton niveau', green: 'Verte', blue: 'Bleue', red: 'Rouge', black: 'Noire', noGreen: 'Pas de vertes ici : débutant utilise les bleues.',
+    mood: 'Ton envie', chill: 'Tranquille', fast: 'Sportif', explore: 'Découvrir', chillHint: 'Les pistes les plus douces.', fastHint: 'Les pistes les plus raides de ton niveau.', exploreHint: 'Un maximum de pistes différentes.',
+    far: 'Quelle distance ?', from: 'Départ', autoStart: 'Meilleure remontée près du village', meStart: 'Remontée la plus proche de moi',
+    find: 'Trouver mon parcours', finding: 'Je cherche ton parcours…', again: 'Un autre', ski: 'Skier ce parcours',
+    none: 'Aucune boucle à ton niveau depuis là. Essaie un autre départ.', needs: 'Aucune boucle à ton niveau depuis là. Il faut des pistes {c} : seulement si tu es prêt.',
+    summary: 'Environ {t}', down: '{n} m de montée en remontées', lifts: '{n} remontées', unnamed: 'Piste', unnamedLift: 'Remontée',
+    warn: 'La carte ne sait pas ce qui est fermé aujourd’hui. Regarde les panneaux de la station et suis le balisage.',
+    start: 'Commencer à skier', stop: 'Terminer la session', pocket: 'Mode poche', sWait: 'Appuie sur démarrer en haut de ta première descente.', sGps: 'Recherche du GPS…', sWeak: 'Signal GPS faible…', sDenied: 'Localisation bloquée. Autorise-la dans les réglages.', sSki: 'En descente', sLift: 'Sur la remontée', sStill: 'À l’arrêt', sNoGps: 'Pas d’accès au GPS sur ce téléphone.',
+    km: 'km', kmh: 'km/h', runs: 'descentes', descent: 'm de dénivelé', max: 'vitesse max', avg: 'moyenne', minutes: 'min de ski',
+    toStar: 'Encore {n} km avant ta prochaine étoile', allStars: 'Cinq étoiles aujourd’hui. Chocolat chaud mérité.',
+    lockNote: 'Garde l’appli ouverte. Verrouiller le téléphone met le GPS en pause : utilise le mode poche.', noWake: 'Mets le verrouillage de l’écran sur « Jamais » pendant le ski.',
+    holdUnlock: 'Maintiens pour déverrouiller', confirmStop: 'Terminer cette session ?', tooShort: 'Moins de 100 m skiés : rien n’a été enregistré.',
+    gpx: 'Importer un fichier GPX d’une montre', gpxBad: 'Aucune trace de ski horodatée dans ce fichier.',
+    review: 'Ta session', share: 'Partager', close: 'Fermer', del: 'Supprimer', confirmDel: 'Supprimer cette session ?',
+    shareText: '{who} a skié {km} km, pointe à {max} km/h. {stars}',
+    today: 'La piste du jour', ranking: 'Classement', totalLine: '{km} km, {s} étoiles', todayKm: '{km} km aujourd’hui',
+    goal: 'Objectif famille', goalLine: '{a} sur {b} km ensemble',
+    rules: 'Étoiles par jour : 5, 10, 20, 30 et 45 km. Seule la distance compte, jamais la vitesse.',
+    addPh: 'Prénom', add: 'Ajouter', rename: 'Renommer', newName: 'Prénom', remove: 'Retirer de la famille', confirmRemove: 'Retirer {n} et toutes ses sessions ?',
+    badges: 'Badges', history: 'Sessions', noSessions: 'Pas encore de session.',
+    b_first: 'Premières traces', b_early: 'Lève-tôt', b_ten: 'Journée 10 km', b_drop: '2000 m descendus', b_marathon: 'Marathon à skis', b_three: 'Trois jours',
+    phones: 'Chacun son téléphone ?', phonesHint: 'Envoie tes scores dans le groupe famille. Une personne les colle ici.', send: 'Envoyer mes scores', paste: 'Coller des scores', merge: 'Ajouter', copied: 'Copié', merged: 'Scores ajoutés', badCode: 'Ce code ne marche pas. Copie tout le message.',
+    install: 'Ajoute-la à ton écran d’accueil', installIos: 'Dans Safari, touche Partager puis « Sur l’écran d’accueil ».', installAndroid: 'Ajouter', installOther: 'Ouvre le menu du navigateur et touche « Ajouter à l’écran d’accueil ».', later: 'Plus tard',
+    locate: 'Ma position', expand: 'Agrandir la carte', driving: 'Termine la session avant de monter en voiture.', me: 'Moi', language: 'English',
+  },
+};
+
+let lang = 'en';
+try { lang = localStorage.getItem('fsq.lang') || (navigator.language || 'en').slice(0, 2); } catch { /* private mode */ }
+if (!S[lang]) lang = 'en';
+
+export const getLang = () => lang;
+export function setLang(l) { lang = l; try { localStorage.setItem('fsq.lang', l); } catch { /* ignore */ } }
+export const t = (key, vars = {}) => (S[lang][key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k]);
+export const keys = () => Object.keys(S.en).filter((k) => !(k in S.fr));
