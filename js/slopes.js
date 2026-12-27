@@ -69,10 +69,11 @@ const near = (a, b) => { // at most one letter added, missing, changed or swappe
   if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
   return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
 };
-const COLOR_WORDS = ['verte?s?|green|groene?', 'bleue?s?|blue|blauwe?', 'rouges?|rouje|red|rode|rood', 'noire?s?|black|zwarte?'];
+const COLOR_WORDS = ['verte?s?|greens?|groene?', 'bleue?s?|blues?|blauwe?', 'rouges?|rouje|reds?|rode|rood', 'noire?s?|blacks?|zwarte?'];
 const ANY_COLOR = `(?:${COLOR_WORDS.join('|')})`;
-const FILLER = '(?: (?:a|an|the|any|one|de|des|d|la|le|les|une|un|piste|pistes|slope|slopes|run|runs|with|avec))*';
-const NOT = `(?:no|not|nothing|never|avoid|without|pas|sans|sauf|aucune?|jamais|rien|except|geen|niet|don t want|do not want|anything but|all but)${FILLER}`;
+// words that can sit between the "no" and the colour: "pas envie d'une noire", "don't want to do a black"
+const FILLER = '(?: (?:a|an|the|any|one|more|de|des|d|du|la|le|les|une|un|piste|pistes|slope|slopes|run|runs|with|avec|envie|faire|veux|voudrais|vouloir|skier|prendre|descendre|tenter|essayer|trop|plus|want|wanna|feel|like|to|do|doing|ski|skiing|try|take|go|on|down))*';
+const NOT = `(?:no|not|nothing|never|avoid|without|pas|sans|sauf|aucune?|jamais|rien|marre|veux plus|plus jamais|except|geen|niet|don t|do not|anything but|all but)${FILLER}`;
 // "no black", but also "no red or black": every colour in the list is refused
 const REFUSED = new RegExp(`\\b${NOT} ${ANY_COLOR}(?: (?:or|nor|ou|ni|of)(?: ${NOT.split(FILLER)[0]})?${FILLER} ${ANY_COLOR})*\\b`, 'g');
 
@@ -81,18 +82,20 @@ export function parseWish(text) {
   const plain = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const s = ' ' + plain.split(' ').map((w) => (w.length < 6 || VOCABULARY.includes(w) ? w : VOCABULARY.find((v) => near(w, v)) || w)).join(' ') + ' ';
   const has = (re) => new RegExp(`\\b(?:${re})\\b`).test(s);
-  const refused = (s.match(REFUSED) || []).join(' ') + ' ';
+  // "why not a black?" is a yes
+  const refused = (s.replace(/\b(?:why not|pourquoi pas|waarom niet)\b/g, ' ').match(REFUSED) || []).join(' ') + ' ';
   const avoid = [0, 1, 2, 3].filter((i) => new RegExp(`\\b(?:${COLOR_WORDS[i]})\\b`).test(refused));
   const colors = [0, 1, 2, 3].filter((i) => has(COLOR_WORDS[i]) && !avoid.includes(i));
   const distance = s.match(/(\d{1,3})\s*(?:km|kilo|bornes?)/);
   const notTired = has('(?:pas|plus) (?:du tout )?(?:fatiguee?|creve)|not (?:too )?tired|niet moe');
   const last = has('last (?:one|run)|one last|derniere (?:descente|piste)|une derniere');
+  const fit = has('en forme|la peche|motivee?|a fond|chaud|chaude|fresh|energetic|energy|energie|pumped|fit');
   const tired = has('fatiguee?|fatigue|creve|crevee|epuisee?|mort|morte|claquee?|hs|tired|exhausted|knackered|moe|mal aux (?:jambes|cuisses|genoux|pieds)|jambes (?:lourdes|mortes)|(?:legs|knees|feet) (?:hurt|are (?:dead|done|gone))|dead legs|sore');
   const gentle = has('enfants?|gosses|petits?|kids?|children|child|mamie|papi|grand mere|grand pere|grandma|grandpa|debutante?|beginner|premiere fois|first (?:time|day)|peur|scared|afraid|nervous');
   const calm = has('(?:no|not|nothing|pas|rien de|niet)(?: (?:too|trop|de|te))* (?:steep|raide|pentu|fast|vite|rapide|speed|steil|snel)');
   const wish = {
     color: colors[0] ?? null, colors, avoid,
-    energy: notTired ? 'ok' : tired || last ? 'tired' : has('en forme|la peche|motivee?|a fond|chaud|chaude|fresh|energetic|pumped|fit') ? 'fresh' : null,
+    energy: notTired ? 'ok' : tired || last ? 'tired' : fit ? 'fresh' : null,
     km: distance ? Math.min(80, Math.max(2, +distance[1])) : null,
     mood: calm ? 'chill' : has('vite|vitesse|rapide|sensations?|raide|fast|speed|steep|snel') ? 'fast'
       : has('tranquille|tranquillement|cool|douce?|facile|relax|chill|easy|gentle|rustig') ? 'chill'

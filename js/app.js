@@ -5,9 +5,9 @@ import { PRESETS, searchStations, nearbyStations, loadStation, weather, slopeSta
 import { groupSlopes, parseWish, scoreSlope } from './slopes.js';
 import { fmt, starHtml, duration, hoursTable, missionsHtml, levelHtml, familyBars, gapText, recapHtml } from './recap.js';
 import { follow, offRoute } from './guide.js';
-import { isNative, tracker, startTracking, speak, canSpeak, nativeShare } from './native.js';
+import { isNative, tracker, clipboard, startTracking, speak, canSpeak, nativeShare } from './native.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from './track.js';
-import { STAR_KM, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps } from './game.js';
+import { STAR_KM, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const L = window.L;
@@ -22,7 +22,7 @@ let station = load('station', null), graph = null, nearLift = () => false, route
 let family = load('family', null) || [t('me')];
 let sessions = load('sessions', []);
 let live = load('live', null), tracking = null, wake = null, lastSpeed = 0, lastAcc = null, stateKey = 'sWait', lastSave = 0, lastFixAt = 0;
-let drawnAt = 0, drawnFor = '', slopeAt = () => null, stationReady = Promise.resolve(), finishing = false, checkedAt = 0, noteAt = 0, detectedAt = 0, liveCache = null, restricted = false, homeMsg = '';
+let drawnAt = 0, drawnFor = '', revivedAt = 0, slopeAt = () => null, stationReady = Promise.resolve(), finishing = false, checkedAt = 0, noteAt = 0, detectedAt = 0, liveCache = null, restricted = false, homeMsg = '';
 let who = live?.who || load('who', family[0]);
 if (!family.includes(who)) who = family[0];
 let levels = load('levels', {}), skiers = load('skiers', [who]), override = null;
@@ -186,7 +186,7 @@ function renderPlanner() {
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('aria-pressed', active.includes(n));
     b.style.setProperty('--c', colorOf(n));
-    b.innerHTML = `<span class="av">${esc(n[0].toUpperCase())}</span>${esc(n)}`;
+    b.innerHTML = `<span class="av">${esc(initial(n))}</span>${esc(n)}`;
     b.onclick = () => {
       skiers = active.includes(n) ? active.filter((x) => x !== n) : [...active, n];
       if (!skiers.length) skiers = [n];
@@ -204,7 +204,7 @@ function renderPlanner() {
   radios($('dists'), [5, 10, 20, 35].map((d) => [d, `${d} km`]), prefs.dist, change('dist'));
   $('moodHint').textContent = t(prefs.mood + 'Hint');
   $('greenNote').hidden = !(level === 0 && !graph.hasGreen);
-  $('quick').replaceChildren(...['wish1', 'wish2', 'wish3'].map((k) => {
+  $('quick').replaceChildren(...['qTired', 'qFresh', 'qKids', 'qDown'].map((k) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = t(k);
     b.onclick = () => { $('wish').value = t(k); $('wishForm').requestSubmit(); };
@@ -280,6 +280,7 @@ $('wishForm').onsubmit = async (e) => {
   if (!graph) return;
   const wish = parseWish($('wish').value), host = $('wishResult');
   if (wish.home) { show('ski'); return goHome(); }
+  if (wish.empty) { host.innerHTML = understood(wish); $('wish').blur(); return host.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   const button = $('wishForm').querySelector('.primary');
   button.disabled = true;
   host.innerHTML = `${understood(wish)}<p class="hint">${esc(t(wish.km ? 'finding' : 'thinking'))}</p>`;
@@ -290,8 +291,9 @@ $('wishForm').onsubmit = async (e) => {
     const colors = wishColors(wish);
     if (wish.km) await buildRoute(out, { level: Math.max(...colors, 0), mood: wish.mood || (wish.energy === 'tired' || wish.gentle ? 'chill' : prefs.mood), target: wish.km });
     else {
-      if (wish.energy === null && wish.mood) wish.energy = wish.mood === 'chill' ? 'tired' : wish.mood === 'fast' ? 'fresh' : null;
-      await findSlope(out, wish, colors);
+      // a mood also sets the energy used to rank slopes, without pretending it was said
+      const energy = wish.energy ?? (wish.mood === 'chill' ? 'tired' : wish.mood === 'fast' ? 'fresh' : null);
+      await findSlope(out, { ...wish, energy }, colors);
     }
     host.innerHTML = understood(wish);
     host.append(out);
@@ -342,14 +344,7 @@ function showPicks(host, picks, wish) {
     const why = x.why.map(([k]) => t(WHY[k])).join(', ');
     card.innerHTML = `<header><span class="disc" style="--c:${COLORS[s.diff]}">${esc(s.ref.length <= 4 ? s.ref : '')}</span><div><small>${esc(t(i ? 'others' : 'perfect'))}</small><b>${esc(slopeName(s))}</b></div></header>
       <p>${esc(facts.join(', '))}</p>${why ? `<p class="hint">${esc(why)}</p>` : ''}<button type="button" class="secondary">${esc(t('guideMe'))}</button>`;
-    card.querySelector('button').onclick = () => {
-      routes = [x.route]; routeIndex = 0;
-      let out = card.querySelector('.plan');
-      host.querySelectorAll('.plan').forEach((p) => p.remove());
-      out = document.createElement('div'); out.className = 'plan';
-      card.append(out);
-      renderRoute(out);
-    };
+    card.querySelector('button').onclick = () => guideTo(x.route);
     host.append(card);
   });
   if (wish.energy === 'tired' && picks[0].slope.diff >= 2) host.insertAdjacentHTML('beforeend', `<p class="hint">${esc(t('tiredNote'))}</p>`);
@@ -358,6 +353,23 @@ function showPicks(host, picks, wish) {
   L.polyline(line, { color: '#fff', weight: 11 }).addTo(routeLayer);
   L.polyline(line, { color: HEX[picks[0].slope.diff], weight: 7 }).addTo(routeLayer);
   map.fitBounds(L.latLngBounds(line), { padding: [30, 30] });
+}
+
+/** "lift, slope, lift, slope, lift, slope" is shown once, with "3 times" */
+function collapse(steps, rows) {
+  const keys = steps.map((x) => [x.type, x.name, x.ref, x.diff].join('|')), out = [];
+  for (let i = 0; i < rows.length;) {
+    let size = 1, times = 1;
+    for (let n = 1; n <= 4; n++) {
+      let k = 1;
+      while (i + n * (k + 1) <= rows.length && keys.slice(i, i + n).every((key, j) => key === keys[i + n * k + j])) k++;
+      if (k > 1 && n * k > size * times) { size = n; times = k; }
+    }
+    out.push(...rows.slice(i, i + size));
+    if (times > 1) out.push(`<li class="times">${esc(t('timesRow', { n: times }))}</li>`);
+    i += size * times;
+  }
+  return out;
 }
 
 const CHAIR = '<svg viewBox="0 0 24 24"><path d="M2 7L22 3M12 5v9M7 10v7h10M17 17v3"/></svg>';
@@ -380,12 +392,12 @@ function renderRoute(host = routeHost) {
     : `<li><span class="disc" style="--c:${COLORS[s.diff]}">${esc(s.ref.length <= 4 ? s.ref : '')}</span><span>${esc(s.name || (s.ref ? `${t('unnamed')} ${s.ref}` : t('unnamed')))}</span><small>${s.len < 1 ? Math.round(s.len * 1000) + ' m' : fmt(s.len) + ' km'}</small></li>`);
   host.innerHTML = `<p class="total">${fmt(r.skiKm)} km, ${esc(t('lifts', { n: r.lifts }))}</p>
     <p class="hint">${esc(t('summary', { t: time }))}${r.down ? ', ' + esc(t('down', { n: r.down })) : ''}</p>
-    <ol class="ladder">${rows.join('')}</ol>
+    <ol class="ladder">${collapse(r.steps, rows).join('')}</ol>
     <div class="actions">${routes.length > 1 ? `<button type="button" class="secondary again">${esc(t('again'))}</button>` : ''}<button type="button" class="secondary use">${esc(t('ski'))}</button></div>
     <p class="hint">${esc(t('warn'))}</p>`;
   const again = host.querySelector('.again');
   if (again) again.onclick = () => { routeIndex = (routeIndex + 1) % routes.length; renderRoute(host); };
-  host.querySelector('.use').onclick = () => { startGuide(r); show('ski'); };
+  host.querySelector('.use').onclick = () => guideTo(r);
   host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
@@ -406,6 +418,20 @@ function startGuide(route) {
   guide = { idx: 0, steps: route.steps.map(({ type, name, ref, diff, line }) => ({ type, name, ref, diff, line })) };
   save('guide', guide);
 }
+function drawGuide() {
+  routeLayer.clearLayers();
+  if (!guide) return;
+  for (const step of guide.steps) L.polyline(step.line, step.type === 'lift' ? { color: '#0e2340', weight: 4, dashArray: '3 8' } : { color: HEX[step.diff], weight: 6 }).addTo(routeLayer);
+  map.fitBounds(L.latLngBounds(guide.steps.flatMap((x) => x.line)), { padding: [30, 30] });
+}
+/** one tap on "take me there" */
+function guideTo(route) {
+  startGuide(route);
+  homeMsg = live ? '' : 'startToGuide';
+  show('ski');
+  drawGuide();
+  if (live) say(t('sayNext', { x: stepLabel(guide.steps[0]) }));
+}
 async function goHome() {
   homeMsg = '';
   const say_ = (key) => { homeMsg = key; renderLive(); };
@@ -418,9 +444,7 @@ async function goHome() {
   if (down.there) return say_('homeThere');
   routes = [down.route]; routeIndex = 0;
   startGuide(down.route);
-  routeLayer.clearLayers();
-  for (const step of down.route.steps) L.polyline(step.line, step.type === 'lift' ? { color: '#0e2340', weight: 4, dashArray: '3 8' } : { color: HEX[step.diff], weight: 6 }).addTo(routeLayer);
-  map.fitBounds(L.latLngBounds(down.route.steps.flatMap((x) => x.line)), { padding: [30, 30] });
+  drawGuide();
   say(t('sayNext', { x: stepLabel(guide.steps[0]) }));
   renderSki();
 }
@@ -433,7 +457,7 @@ const todays = (name) => sessions.filter((s) => s.who === name && dayOf(s.start)
 /* ---------- the star run: a slope with five star gates ---------- */
 const STAR = 'M0-11L3.2-3.6 11-3 5 2.4 6.8 10 0 5.9-6.8 10-5 2.4-11-3-3.2-3.6Z';
 function starRun(host, skiers) {
-  const best = Math.max(0, ...skiers.map((s) => s.km));
+  const mine = skiers.find((x) => x.name === who)?.km || 0;
   host.innerHTML = `<svg class="run" viewBox="0 0 340 172" aria-hidden="true">
     <path class="piste" d="M24 44C90 34 112 84 172 86S262 124 318 128"/><path class="track" d="M24 44C90 34 112 84 172 86S262 124 318 128"/><g class="gates"></g></svg>`;
   const svg = host.firstElementChild, line = svg.querySelector('.track'), g = svg.querySelector('.gates'), len = line.getTotalLength();
@@ -447,21 +471,32 @@ function starRun(host, skiers) {
   const add = (tag, attrs, parent = g) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.append(e); return e; };
   STAR_KM.forEach((v, i) => {
     const p = line.getPointAtLength((len * (i + 1)) / 5);
-    add('path', { class: 'star' + (best >= v ? ' on' : ''), d: STAR, transform: `translate(${p.x} ${p.y - 29})` });
+    add('path', { class: 'star' + (mine >= v ? ' on' : ''), d: STAR, transform: `translate(${p.x} ${p.y - 29})` });
     add('text', { x: p.x, y: p.y + 36 }).textContent = `${v} km`;
   });
+  // people at the same spot are stacked, so nobody looks further than they are; I am drawn last, on top
   const placed = [];
-  [...skiers].sort((a, b) => a.km - b.km).forEach((s) => {
+  [...skiers].sort((a, b) => (b.name === who) - (a.name === who) || b.km - a.km).forEach((s) => {
     const p = line.getPointAtLength(along(s.km));
-    let x = p.x;
-    while (placed.some((q) => Math.hypot(q.x - x, q.y - p.y) < 19)) x += 19;
-    placed.push({ x, y: p.y });
-    const sk = add('g', { class: 'skier', transform: `translate(${x} ${p.y})` });
-    add('circle', { r: 13, fill: s.color }, sk);
-    add('text', { y: 5 }, sk).textContent = s.name.slice(0, 1).toUpperCase();
+    const step = [0, -23, 23, -46, 46, -69, 69, 92, -92].find((dy) => p.y + dy > 15 && p.y + dy < 157 && !placed.some((q) => Math.hypot(q.x - p.x, q.y - (p.y + dy)) < 21)) ?? 0;
+    placed.push({ x: p.x, y: p.y + step, name: s.name, color: s.color });
   });
+  for (const q of placed.reverse()) { // drawn last is on top: me
+    const sk = add('g', { class: 'skier' + (q.name === who ? ' me' : ''), transform: `translate(${q.x} ${q.y})` });
+    add('circle', { r: q.name === who ? 14 : 12, fill: q.color }, sk);
+    add('text', { y: 5 }, sk).textContent = initial(q.name);
+  }
 }
 const colorOf = (name) => PEOPLE[Math.max(0, family.indexOf(name)) % PEOPLE.length];
+/** one letter, or two when Maman and Mamie would both be "M" */
+function initial(name) {
+  const low = name.toLowerCase(), twins = family.filter((n) => n !== name).map((n) => n.toLowerCase()).filter((n) => n[0] === low[0]);
+  if (!twins.length) return name[0].toUpperCase();
+  const second = name.split(/[-\s]+/)[1];
+  if (second) return (name[0] + second[0]).toUpperCase();
+  const i = [...low].findIndex((c, k) => k > 0 && !twins.some((n) => n[k] === c));
+  return name[0].toUpperCase() + (low[i > 0 ? i : 1] || '');
+}
 
 /* ---------- today: saved sessions plus the one being skied ---------- */
 function liveRecord() {
@@ -469,6 +504,7 @@ function liveRecord() {
   if (!liveCache || liveCache.id !== live.id || Date.now() - liveCache.at > 3000) liveCache = { id: live.id, at: Date.now(), record: toRecord(live) };
   return { ...liveCache.record, who: live.who };
 }
+const ordinal = (n) => (getLang() === 'fr' ? (n === 1 ? '1er' : n + 'e') : n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'));
 const liveToday = () => (live && dayOf(live.start) === dayOf(Date.now()) ? [liveRecord()] : []);
 const todayKm = (name) => standing(name, sessions).today + (live && live.who === name && dayOf(live.start) === dayOf(Date.now()) ? live.dist : 0);
 const todayStats = (name) => dayStats([...todays(name), ...liveToday().filter((r) => r.who === name)]);
@@ -476,7 +512,7 @@ const familyNow = () => familyDay(family, sessions, dayOf(Date.now()), liveToday
 function gapShort() {
   const g = gaps(familyNow(), who);
   if (!g || g.of === 1) return '';
-  return g.ahead ? t('behindShort', { n: g.ahead.name, k: fmt(g.ahead.km) }) : g.behind ? t('leadShort', { n: g.behind.name, k: fmt(g.behind.km) }) : '';
+  return g.ahead ? t('catchUp', { n: g.ahead.name, k: fmt(g.ahead.km) }) : g.behind ? t('inLead', { n: g.behind.name, k: fmt(g.behind.km) }) : '';
 }
 /** what the lock screen shows */
 function noteTexts() {
@@ -484,9 +520,23 @@ function noteTexts() {
   return { title: t('notifTitle'), text: [`${fmt(day)} km`, stars ? '★'.repeat(stars) : '', gapShort()].filter(Boolean).join(', '), finish: t('finishShort') };
 }
 
+/** "Yesterday Emma won with 24 km. Rematch?" */
+function renderRematch(host, show_) {
+  const last = show_ ? lastDay(family, sessions) : null;
+  host.hidden = !last;
+  if (!last) return;
+  const yesterday = last.day === dayOf(Date.now() - 864e5);
+  const when = yesterday ? t('yesterday') : new Date(last.day + 'T12:00').toLocaleDateString(getLang(), { weekday: 'long', day: 'numeric', month: 'long' });
+  const k = fmt(last.winner.km);
+  host.textContent = last.board.length > 1 ? t('rematch', { when, n: last.winner.name, k })
+    : last.winner.name === who ? t('beatSelf', { when, k }) : t('rematchOne', { when, n: last.winner.name, k });
+}
+
 /* ---------- ski ---------- */
 function renderSki() {
-  radios($('who'), family.map((n) => [n, `<span class="av">${esc(n[0].toUpperCase())}</span>${esc(n)}`, colorOf(n)]), who, (n) => {
+  renderRematch($('rematchSki'), !live && todayKm(who) < 0.1);
+  $('whoLabel').hidden = !!live || family.length < 2;
+  radios($('who'), (live ? [who] : family).map((n) => [n, `<span class="av">${esc(initial(n))}</span>${esc(n)}`, colorOf(n)]), who, (n) => {
     if (live) return;
     who = n; save('who', n); renderSki();
   });
@@ -510,13 +560,14 @@ function renderLive() {
   $('liveRuns').textContent = live?.runs || 0;
   $('liveDrop').textContent = Math.round(live?.drop || 0);
   $('liveTop').textContent = Math.round(live?.max || 0);
-  const gps = live && lastAcc != null && Date.now() - lastFixAt < 15000 ? t('gpsAcc', { n: Math.round(lastAcc) }) : '';
+  const gps = live && stateKey !== 'sGps' && lastAcc != null && Date.now() - lastFixAt < 15000 ? t('gpsAcc', { n: Math.round(lastAcc) }) : '';
   $('state').textContent = homeMsg ? t(homeMsg) : [t(stateKey === 'sWait' && isNative ? 'sWaitApp' : stateKey), gps].filter(Boolean).join(', ');
   $('since').textContent = live ? t('dayTime', { t: duration((Date.now() - live.start) / 1000) }) : '';
   const day = todayKm(who), next = STAR_KM.find((v) => day < v);
   $('toStar').textContent = next ? t('toStar', { n: fmt(next - day) }) : t('allStars');
   const g = gaps(familyNow(), who), short = gapShort();
-  $('rank').textContent = short ? `${t('rank', { n: g.rank, m: g.of })}: ${short}` : '';
+  $('todayLine').hidden = !live && day < 0.1;
+  $('todayLine').innerHTML = `${starHtml(starsFor(day))} <b>${esc(t('todayKm', { km: fmt(day) }))}</b>${short ? `<span>${esc(`${t('rank', { n: ordinal(g.rank), m: g.of })}, ${short}`)}</span>` : ''}`;
   if (document.body.dataset.view !== 'ski') return;
   if (Date.now() - drawnAt < 4000 && drawnFor === who + (live?.id || '') + getLang()) return; // the slower parts
   drawnAt = Date.now(); drawnFor = who + (live?.id || '') + getLang();
@@ -548,11 +599,11 @@ function announce(fresh, starsBefore) {
   live.rank = g?.rank;
 }
 
-/** no station chosen, or a different one: find the slopes around where we really are */
+/** no station chosen, or skiing somewhere else: find the slopes around where we really are */
 async function detectStation(p) {
   if (Date.now() - detectedAt < 5 * 60000) return;
-  if (graph && station && km(p, [station.lat, station.lon]) < 12) return;
   detectedAt = Date.now();
+  if (graph && graph.nodes.some((n) => km(p, n) < 3)) return; // still on this map
   let found = { name: t('near'), lat: p[0], lon: p[1], radius: 7000 };
   try { found = (await nearbyStations(p[0], p[1]))[0] || found; } catch { /* keep the position */ }
   stationReady = openStation(found, true);
@@ -606,11 +657,12 @@ function onTrackError(kind) {
 }
 function listen() {
   if (!isNative) { tracking?.stop(); tracking = null; }
-  tracking ||= startTracking({ session: live.id, offset: live.off || 0, note: noteTexts() }, onFixes, onTrackError);
+  revivedAt = Date.now();
+  tracking ||= startTracking({ session: live.id, offset: live.off || 0, note: { ...noteTexts(), stopped: t('stoppedNote') } }, onFixes, onTrackError);
 }
 function startSession() {
   if (!isNative && !navigator.geolocation) { stateKey = 'sNoGps'; return renderLive(); }
-  live = newSession(who); save('live', live); save('who', who);
+  live = newSession(who); save('live', live); save('who', who); $('hello').hidden = true;
   stateKey = 'sGps'; spokenKm = 0; liveCache = null; homeMsg = '';
   if (guide) say(t('sayNext', { x: stepLabel(guide.steps[guide.idx]) }));
   listen(); if (!isNative) stayAwake(); renderSki(); checkBattery();
@@ -643,6 +695,17 @@ async function checkBattery() {
 }
 $('battery').onclick = () => tracker.askBattery();
 
+const staleDay = () => !!live && dayOf(live.start) !== dayOf(Date.now()) && Date.now() - (live.end || live.start) > 4 * 3600e3;
+/** a day forgotten overnight is closed; a recorder that Android stopped is started again */
+async function lookAfterTracking() {
+  if (!live || finishing || !tracking) return;
+  if (staleDay()) { await tracking.catchUp(); if (staleDay()) return stopSession(); }
+  if (!tracker) return;
+  revivedAt = Date.now();
+  const status = await checkBattery();
+  if (!status.recording && live && !finishing) await tracking.revive();
+}
+
 /** the app was closed or reloaded during a ski day: carry on where it was */
 async function resume() {
   const status = await checkBattery();
@@ -650,7 +713,7 @@ async function resume() {
   show('ski');
   await Promise.race([stationReady, new Promise((r) => setTimeout(r, 8000))]);
   if (!live) return;
-  const old = dayOf(live.start) !== dayOf(Date.now()) && Date.now() - (live.end || live.start) > 4 * 3600e3;
+  const old = staleDay();
   spokenKm = Math.floor(live.dist / 5);
   stateKey = 'sGps';
   listen();
@@ -664,7 +727,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   checkBattery();
   if (!live || !tracking) return renderSki();
-  if (isNative) tracking.catchUp();
+  if (staleDay()) return void lookAfterTracking();
+  if (isNative) { tracking.catchUp(); if (Date.now() - revivedAt > 10000) lookAfterTracking(); }
   else { stayAwake(); if (Date.now() - lastFixAt > 10000) listen(); } // browsers freeze the GPS watch in the background
   renderSki();
 });
@@ -672,6 +736,7 @@ window.addEventListener('pagehide', () => live && save('live', live));
 setInterval(() => {
   if (!live || document.hidden) return;
   if (Date.now() - lastFixAt > 6000) lastSpeed = 0; // never show a stale speed
+  if (Date.now() - revivedAt > 45000) lookAfterTracking();
   renderLive();
 }, 5000);
 
@@ -702,7 +767,10 @@ $('gpx').onchange = async (e) => {
   s.start = first; s.id = 'gpx' + first + '-' + who;
   if (s.dist < 0.1) { stateKey = 'gpxBad'; return renderLive(); }
   const record = toRecord(s);
-  sessions = [...sessions.filter((x) => x.id !== record.id), record];
+  // a day the phone already recorded must not count twice
+  const clash = sessions.filter((x) => x.who === record.who && x.id !== record.id && x.start < record.end && record.start < (x.end || x.start));
+  if (clash.length && !confirm(t('gpxClash'))) return;
+  sessions = [...sessions.filter((x) => x.id !== record.id && !clash.includes(x)), record];
   save('sessions', sessions); renderSki(); openRecap(record);
 };
 
@@ -711,25 +779,32 @@ function openRecap(r) {
   const sheet = $('sheet'), day = dayOf(r.start);
   const records = sessions.filter((s) => s.who === r.who && dayOf(s.start) === day).sort((a, b) => a.start - b.start);
   if (!records.length) return;
-  sheet.innerHTML = recapHtml({ records, sessions, family, colorOf });
-  $('passClose').onclick = () => sheet.close();
-  $('passShare').onclick = () => {
+  sheet.innerHTML = recapHtml({ records, sessions, family, colorOf, initial, me: who });
+  $('passClose').onclick = $('passX').onclick = () => sheet.close();
+  $('passAdd').onclick = async () => {
+    const result = await addFromClipboard();
+    if (result === 'merged') { openRecap(r); $('passMsg').textContent = t(result); return; }
+    $('passMsg').textContent = t(result);
+    $('passMerge').hidden = false; $('passMerge').querySelector('input').focus();
+  };
+  if ($('passShare')) $('passShare').onclick = () => {
     const anonymous = records[0].who;
     if ((anonymous === 'Me' || anonymous === 'Moi') && !rename(anonymous)) return;
     const name = records[0].who, stats = dayStats(records);
-    if (name !== anonymous) openRecap(records[0]);
+    if (name !== anonymous) openRecap(r);
     share(t('shareDay', { who: name, km: fmt(stats.dist), stars: '⭐'.repeat(starsFor(stats.dist)), code: exportCode(records) }), $('passShare'));
   };
   $('passMerge').onsubmit = (e) => {
     e.preventDefault();
     try {
       sessions = importCode(e.target.querySelector('input').value, sessions); save('sessions', sessions);
-      renderFamily(); openRecap(records[0]); $('passMsg').textContent = t('merged');
+      renderFamily(); openRecap(r); $('passMsg').textContent = t('merged');
     } catch { $('passMsg').textContent = t('badCode'); }
   };
   $('passDelete').onclick = () => {
     if (!confirm(t('confirmDel'))) return;
-    sessions = sessions.filter((s) => s.id !== r.id); save('sessions', sessions);
+    const gone = new Set(records.map((x) => x.id)); // the whole day that is on screen
+    sessions = sessions.filter((s) => !gone.has(s.id)); save('sessions', sessions);
     sheet.close(); renderFamily(); renderSki();
   };
   if ($('allRuns')) $('allRuns').onclick = (e) => { sheet.querySelector('.runs').classList.add('all'); e.target.remove(); };
@@ -751,17 +826,44 @@ async function share(text, button) {
 
 /* ---------- family ---------- */
 let open = null;
+async function readClipboard() {
+  try { if (clipboard) return (await clipboard.read()).value || ''; } catch { /* try the web way */ }
+  try { return await navigator.clipboard.readText(); } catch { return null; }
+}
+/** the family member's message was copied in the chat app: one tap adds it */
+async function addFromClipboard() {
+  const text = await readClipboard();
+  if (text === null) return 'pasteHere';
+  if (!text.includes('SKIQ:')) return 'noClip';
+  try { sessions = importCode(text, sessions); } catch { return 'badCode'; }
+  save('sessions', sessions); renderFamily();
+  return 'merged';
+}
+$('addTheirs').onclick = async () => {
+  const result = await addFromClipboard();
+  $('mergeMsg').textContent = t(result);
+  if (result !== 'merged') { $('mergeForm').hidden = false; $('code').focus(); }
+};
+$('reward').oninput = (e) => { save('reward', e.target.value.slice(0, 40)); renderGoal(); };
+function renderGoal() {
+  const total = family.reduce((a, n) => a + standing(n, sessions).total, 0), goal = (Math.floor(total / 100) + 1) * 100, reward = load('reward', '');
+  $('goalFill').style.width = `${total % 100}%`;
+  const reached = goal - 100 >= 100 && total - (goal - 100) < 30 ? t('goalReached', { b: goal - 100 }) + ' ' : '';
+  $('goalLine').textContent = reached + t(reward ? 'goalReward' : 'goalLine', { a: fmt(total), b: goal, r: reward });
+}
 function renderFamily() {
   for (const s of sessions) if (!family.includes(s.who)) family.push(s.who);
   save('family', family);
   const rows = family.map((n) => standing(n, sessions)).sort((a, b) => b.stars - a.stars || b.total - a.total);
   if (document.body.dataset.view === 'family') starRun($('familyRun'), family.map((n) => ({ name: n, km: todayKm(n), color: colorOf(n) })));
   const today = familyNow();
-  $('famToday').innerHTML = `<h2>${esc(t('famToday'))}</h2><p class="gap">${esc(gapText(today, who))}</p>${familyBars(today, who, colorOf)}`;
+  $('famToday').innerHTML = `<p class="gap">${esc(gapText(today, who))}</p>${familyBars(today, who, colorOf, initial)}`;
+  renderRematch($('rematchFamily'), today.every((r) => r.km < 0.1));
+  const won = new Map(family.map((n) => [n, daysWon(n, family, sessions)]));
   $('board').replaceChildren(...rows.map((r, i) => {
     const li = document.createElement('li'), mine = sessions.filter((s) => s.who === r.name).sort((a, b) => b.start - a.start);
-    li.innerHTML = `<details ${open === r.name ? 'open' : ''}><summary><span class="pos">${i + 1}</span><span class="av" style="--c:${colorOf(r.name)}">${esc(r.name[0].toUpperCase())}</span>
-      <span>${esc(r.name)}<small>${esc(t('totalLine', { km: fmt(r.total), s: r.stars }))}</small></span>
+    li.innerHTML = `<details ${open === r.name ? 'open' : ''}><summary><span class="pos">${i + 1}</span><span class="av" style="--c:${colorOf(r.name)}">${esc(initial(r.name))}</span>
+      <span>${esc(r.name)}<small>${esc([t('totalLine', { km: fmt(r.total), s: r.stars }), won.get(r.name) ? t(won.get(r.name) === 1 ? 'daysWon1' : 'daysWon', { n: won.get(r.name) }) : ''].filter(Boolean).join(', '))}</small></span>
       <span>${starHtml(starsFor(r.today))}<small>${esc(t('todayKm', { km: fmt(r.today) }))}</small></span></summary>
       <div class="more">${levelHtml(r.total)}<p class="hint">${esc(t('myLevel', { n: r.name }))}</p><div class="mini" role="radiogroup"></div><div class="badges">${Object.entries(r.badges).map(([k, on]) => `<span class="${on ? 'on' : ''}">${esc(t('b_' + k))}</span>`).join('')}</div>
       ${hoursTable(hourly(mine))}<div class="list">${mine.length ? '' : `<p class="hint">${esc(t('noSessions'))}</p>`}</div>
@@ -779,7 +881,7 @@ function renderFamily() {
     });
     li.querySelectorAll('.mini button').forEach((b, k) => b.setAttribute('aria-label', t(COLOR_KEYS[k])));
     li.querySelector('details').ontoggle = (e) => { if (e.target.open) open = r.name; else if (open === r.name) open = null; };
-    li.querySelector('.rename').onclick = () => { if (!live) rename(r.name); };
+    li.querySelector('.rename').onclick = () => rename(r.name);
     const remove = li.querySelector('.remove');
     if (remove) remove.onclick = () => {
       if (live?.who === r.name || !confirm(t('confirmRemove', { n: r.name }))) return;
@@ -789,9 +891,7 @@ function renderFamily() {
     };
     return li;
   }));
-  const total = rows.reduce((a, r) => a + r.total, 0), goal = (Math.floor(total / 100) + 1) * 100;
-  $('goalFill').style.width = `${total % 100}%`;
-  $('goalLine').textContent = t('goalLine', { a: fmt(total), b: goal });
+  renderGoal();
 }
 $('addForm').onsubmit = (e) => {
   e.preventDefault();
@@ -801,11 +901,17 @@ $('addForm').onsubmit = (e) => {
 };
 function rename(old) {
   const n = prompt(t('newName'), old)?.trim().slice(0, 20);
-  if (!n || n === old || family.includes(n)) return false;
-  family[family.indexOf(old)] = n;
-  if (old in levels) { levels[n] = levels[old]; delete levels[old]; save('levels', levels); }
-  skiers = skiers.map((x) => (x === old ? n : x)); save('skiers', skiers);
+  if (!n || n === old) return false;
+  const merge = family.includes(n);
+  if (merge && !confirm(t('confirmMerge', { n }))) return false;
+  if (merge) family = family.filter((x) => x !== old);
+  else {
+    family[family.indexOf(old)] = n;
+    if (old in levels) { levels[n] = levels[old]; delete levels[old]; save('levels', levels); }
+  }
+  skiers = [...new Set(skiers.map((x) => (x === old ? n : x)))]; save('skiers', skiers);
   for (const s of sessions) if (s.who === old) s.who = n;
+  if (live?.who === old) { live.who = n; save('live', live); liveCache = null; }
   if (who === old) who = n;
   if (open === old) open = n;
   save('family', family); save('sessions', sessions); save('who', who); renderFamily();
@@ -814,8 +920,12 @@ function rename(old) {
 $('send').onclick = () => {
   // two phones both saying "Me" would get mixed up
   const anonymous = family.find((n) => n === 'Me' || n === 'Moi');
-  if (anonymous && sessions.some((x) => x.who === anonymous) && !rename(anonymous)) return;
-  share(exportCode(sessions), $('send'));
+  if (anonymous && (live?.who === anonymous || sessions.some((x) => x.who === anonymous)) && !rename(anonymous)) return;
+  // what was recorded on this phone in the last ten days, and the day being skied now
+  const recent = sessions.filter((x) => x.pts?.length && x.start > Date.now() - 10 * 864e5);
+  const list = [...recent, ...(live ? [liveRecord()] : [])].slice(-40);
+  if (!list.length) { $('mergeMsg').textContent = t('nothingToSend'); return; }
+  share(t('shareScores', { code: exportCode(list) }), $('send'));
 };
 $('mergeForm').onsubmit = (e) => {
   e.preventDefault();
@@ -841,6 +951,22 @@ function renderInstall() {
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; renderInstall(); });
 window.addEventListener('appinstalled', () => { $('install').hidden = true; });
 
+/* ---------- first launch ---------- */
+const unnamed = () => family.length === 1 && (family[0] === 'Me' || family[0] === 'Moi') && !sessions.length;
+function renderHello() { $('hello').hidden = !!live || load('onboarded', false) || !unnamed(); }
+$('hello').onsubmit = (e) => {
+  e.preventDefault();
+  const me = $('helloMe').value.trim().slice(0, 20);
+  if (!me) return $('helloMe').focus();
+  const others = $('helloOthers').value.split(/[,;\n]+| et | and /).map((x) => x.trim().slice(0, 20)).filter(Boolean);
+  if (me !== family[0] && family[0] in levels) { levels[me] = levels[family[0]]; delete levels[family[0]]; save('levels', levels); }
+  family = [...new Set([me, ...others])];
+  who = me; skiers = [me];
+  save('family', family); save('who', who); save('skiers', skiers); save('onboarded', true);
+  renderAll();
+};
+$('helloSkip').onclick = () => { save('onboarded', true); renderHello(); };
+
 /* ---------- start ---------- */
 function renderAll() {
   document.documentElement.lang = getLang();
@@ -848,7 +974,7 @@ function renderAll() {
   $('locate').setAttribute('aria-label', t('locate')); $('expand').setAttribute('aria-label', t('expand'));
   makePicker($('welcomePick'));
   setStatus(statusKey);
-  renderPlanner(); renderWeather(); renderInstall(); renderFamily(); renderSki();
+  renderHello(); renderPlanner(); renderWeather(); renderInstall(); renderFamily(); renderSki();
   $('wishResult').replaceChildren();
   if (routes.length) renderRoute();
 }

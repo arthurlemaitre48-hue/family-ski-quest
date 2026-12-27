@@ -78,7 +78,8 @@ public class SkiTrackerPlugin extends Plugin {
                 .putExtra("session", call.getString("session"))
                 .putExtra("title", call.getString("title", "Ski Quest"))
                 .putExtra("text", call.getString("text", ""))
-                .putExtra("finish", call.getString("finish", "Finish"));
+                .putExtra("finish", call.getString("finish", "Finish"))
+                .putExtra("stopped", call.getString("stopped", "Tracking stopped. Tap to carry on."));
         try {
             ContextCompat.startForegroundService(getContext(), intent);
             call.resolve();

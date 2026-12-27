@@ -240,3 +240,28 @@ h3{font:700 18px Cond,sans-serif;margin-top:16px}
 .coach li{margin-top:6px;padding:10px 12px;border-radius:12px;background:#e3edf6}
 .got{margin-top:12px;font-size:14px;color:var(--mute)}
 .got span{display:inline-block;margin:0 0 4px 6px;padding:3px 10px;border-radius:20px;background:var(--ink);color:#fff}
+
+/* first launch, rematch card, today at a glance, bigger targets for gloves */
+.hello{margin:4px 0 18px;padding:16px;border-radius:16px;background:#fff;border:2px solid var(--ink)}
+.hello input,.wide-input{display:block;width:100%;min-height:48px;margin-top:10px;padding:10px 14px;border:2px solid var(--line);border-radius:12px;font:inherit;background:#fff;color:var(--ink)}
+.hello .primary{margin-top:12px}
+body[data-view=family] .hello{display:none}
+.rematch{margin-bottom:12px;padding:12px 14px;border-radius:14px;background:var(--sun);color:var(--ink);font-weight:700}
+.today{text-align:center;margin:6px 0 2px}
+.today .stars{margin-right:8px}
+.today b{font:800 22px/1 Cond,sans-serif}
+.today span:last-of-type:not(.stars){display:block;font-weight:600}
+.quick{display:grid!important;grid-template-columns:1fr 1fr;gap:8px}
+.quick button{min-height:56px;font-weight:700;border-radius:14px}
+#addTheirs{margin-top:14px}
+#addTheirs+#send{margin-top:10px}
+#passAdd{margin-top:10px}
+.switch,#lang,.more .link{min-height:48px}
+.mini button{min-width:48px;min-height:48px}
+.ladder li.times{display:block;text-align:right;font-weight:700;color:var(--mute);padding:2px 0 8px}
+.skier.me circle{stroke:var(--ink);stroke-width:3}
+.pass-top{position:relative;padding-right:64px!important}
+#passX{position:absolute;top:8px;right:8px;width:48px;height:48px;border:0;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;font-size:22px;font-weight:700}
+.all-numbers{margin-top:16px}
+.all-numbers summary{min-height:48px;display:flex;align-items:center;justify-content:center;border:2px solid var(--ink);border-radius:14px;font-weight:700;cursor:pointer}
+.all-numbers[open] summary{margin-bottom:12px}

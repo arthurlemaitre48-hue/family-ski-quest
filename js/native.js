@@ -3,6 +3,7 @@ const cap = globalThis.Capacitor;
 export const isNative = !!cap?.isNativePlatform?.();
 const plugins = cap?.Plugins || {};
 export const tracker = isNative ? plugins.SkiTracker : null;
+export const clipboard = isNative ? plugins.Clipboard : null;
 
 const num = (s) => (s === '' || s === undefined ? null : Number(s));
 export function parseFixes(text) {
@@ -22,7 +23,7 @@ export function startTracking({ session, offset = 0, note }, onFixes, onError) {
   if (!isNative) {
     const id = navigator.geolocation.watchPosition((g) => onFixes([fromBrowser(g)], 0),
       (e) => onError(e.code === 1 ? 'denied' : 'signal'), { enableHighAccuracy: true, maximumAge: 0 });
-    return { catchUp: async () => {}, stop: async () => navigator.geolocation.clearWatch(id) };
+    return { catchUp: async () => {}, revive: async () => {}, stop: async () => navigator.geolocation.clearWatch(id) };
   }
   let chain = Promise.resolve(), waiting = false, listener = null;
   const drain = () => {
@@ -45,6 +46,8 @@ export function startTracking({ session, offset = 0, note }, onFixes, onError) {
   const timer = setInterval(drain, 5000);
   return {
     catchUp: drain,
+    // Android can stop the service (memory, permissions): starting it again with the same session carries on
+    revive: () => tracker.start({ session, ...note }).then(drain).catch(() => onError('signal')),
     async stop() {
       clearInterval(timer);
       await started;

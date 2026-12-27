@@ -96,6 +96,7 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
                     .putString("title", intent.getStringExtra("title"))
                     .putString("text", intent.getStringExtra("text"))
                     .putString("finish", intent.getStringExtra("finish"))
+                    .putString("stopped", intent.getStringExtra("stopped"))
                     .apply();
         }
         // intent is null when Android restarts us after killing the app: carry on with the same day
@@ -104,6 +105,8 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
             int type = Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0;
             ServiceCompat.startForeground(this, ID, notification(this), type);
         } catch (Exception e) {
+            // Android 14+ may refuse to restart location tracking from the background
+            if (wanted != null) tellStopped();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -112,12 +115,33 @@ public class SkiTrackerService extends Service implements LocationListener, Sens
             return START_NOT_STICKY;
         }
         session = wanted;
+        getSystemService(NotificationManager.class).cancel(ID + 1);
         if (!listen()) {
+            tellStopped();
             stopSelf();
             return START_NOT_STICKY;
         }
         running = true;
         return START_STICKY;
+    }
+
+    /** the day is not over but nothing is being recorded: one tap opens the app, which starts it again */
+    private void tellStopped() {
+        try {
+            notification(this); // makes sure the channel exists
+            SharedPreferences p = prefs(this);
+            PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            getSystemService(NotificationManager.class).notify(ID + 1, new NotificationCompat.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_ski)
+                    .setContentTitle(p.getString("title", "Ski Quest"))
+                    .setContentText(p.getString("stopped", "Tracking stopped. Tap to carry on."))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build());
+        } catch (Exception ignored) {
+            // notifications refused: the app notices when it is opened
+        }
     }
 
     private boolean listen() {

@@ -96,7 +96,9 @@ export function familyDay(family, sessions, day = dayOf(Date.now()), extra = [])
   const all = [...sessions, ...extra];
   return family.map((name) => {
     const s = dayStats(all.filter((r) => r.who === name && dayOf(r.start) === day));
-    return { name, km: s.dist, stars: starsFor(s.dist), done: missionsFor(day, s).filter((m) => m.done).length };
+    const mine = all.filter((r) => r.who === name && dayOf(r.start) === day);
+    // imported scores carry no track: show how old they are
+    return { name, km: s.dist, stars: starsFor(s.dist), done: missionsFor(day, s).filter((m) => m.done).length, at: mine.length && !mine.some((r) => r.pts?.length) ? s.end : 0 };
   }).sort((a, b) => b.km - a.km);
 }
 
@@ -116,9 +118,28 @@ export function gaps(board, name) {
 
 const SHARED = ['id', 'who', 'start', 'end', 'dist', 'drop', 'time', 'liftTime', 'max', 'runs', 'lifts', 'longest', 'slopes', 'colors', 'hours'];
 
+/** the last day before `day` on which anyone skied: its date, table and winner */
+export function lastDay(family, sessions, day = dayOf(Date.now())) {
+  const before = sessions.map((s) => dayOf(s.start)).filter((d) => d < day).sort().at(-1);
+  if (!before) return null;
+  const board = familyDay(family, sessions, before).filter((r) => r.km >= 0.1);
+  return board.length ? { day: before, board, winner: board[0] } : null;
+}
+
+/** days on which `name` went further than everyone else (at least two skiing) */
+export function daysWon(name, family, sessions, today = dayOf(Date.now())) {
+  return [...new Set(sessions.map((s) => dayOf(s.start)))].filter((d) => d < today).filter((d) => {
+    const [first, second] = familyDay(family, sessions, d);
+    return first?.name === name && second?.km >= 0.1 && first.km > second.km;
+  }).length;
+}
+
 export function exportCode(sessions) {
   const slim = sessions.map((s) => Object.fromEntries(SHARED.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])));
-  return 'SKIQ:' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(slim))));
+  const bytes = new TextEncoder().encode(JSON.stringify(slim));
+  let text = ''; // in pieces: one call with every byte overflows on a long history
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return 'SKIQ:' + btoa(text);
 }
 
 /** accepts a bare code or a whole chat message with a code in it */

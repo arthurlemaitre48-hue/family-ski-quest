@@ -27,6 +27,15 @@
 </div>
 
 <main>
+  <form id="hello" class="hello" hidden>
+    <h2 data-i18n="helloTitle"></h2>
+    <p class="hint" data-i18n="helloSub"></p>
+    <input id="helloMe" maxlength="20" autocomplete="given-name" data-i18n-ph="helloMe">
+    <input id="helloOthers" autocomplete="off" data-i18n-ph="helloOthers">
+    <button class="primary" data-i18n="helloGo"></button>
+    <button type="button" class="link" id="helloSkip" data-i18n="later"></button>
+  </form>
+
   <section id="view-route" class="view">
     <div id="install" class="install" hidden></div>
     <p id="status" class="status" role="status"></p>
@@ -72,6 +81,8 @@
   </section>
 
   <section id="view-ski" class="view">
+    <p id="rematchSki" class="rematch" hidden></p>
+    <p id="whoLabel" class="hint" data-i18n="whoPhone" hidden></p>
     <div id="who" class="chips" role="radiogroup"></div>
     <div id="guide" class="guide" hidden>
       <p id="guideNow"></p>
@@ -81,6 +92,7 @@
     <div class="speedo"><b id="speed">0</b><span data-i18n="kmh"></span></div>
     <p id="state" class="state" role="status"></p>
     <p id="since" class="hint center"></p>
+    <p id="todayLine" class="today" hidden></p>
     <dl class="trio">
       <div><dd id="liveKm">0.0</dd><dt data-i18n="km"></dt></div>
       <div><dd id="liveRuns">0</dd><dt data-i18n="runs"></dt></div>
@@ -89,12 +101,11 @@
     </dl>
     <button id="go" class="primary"></button>
     <button id="pocketBtn" class="secondary" data-i18n="pocket" hidden></button>
-    <button id="battery" class="secondary wide" data-i18n="battery" hidden></button>
     <button id="home" class="secondary wide" data-i18n="home" hidden></button>
+    <button id="battery" class="secondary wide" data-i18n="battery" hidden></button>
     <label class="switch"><input type="checkbox" id="voice"><span data-i18n="voice"></span></label>
     <div id="myRun"></div>
     <p id="toStar" class="center"></p>
-    <p id="rank" class="center rank"></p>
     <div id="missions"></div>
     <div id="hoursToday"></div>
     <p id="lockNote" class="hint center"></p>
@@ -104,20 +115,22 @@
 
   <section id="view-family" class="view">
     <header class="row"><h1 data-i18n="today"></h1><button id="lang" class="link" data-i18n="language"></button></header>
+    <p id="rematchFamily" class="rematch" hidden></p>
     <div id="familyRun"></div>
     <p class="hint" data-i18n="rules"></p>
     <div id="famToday"></div>
+    <button id="addTheirs" class="primary" data-i18n="addTheirs"></button>
+    <button id="send" class="secondary wide" data-i18n="send"></button>
+    <p class="hint" data-i18n="phonesHint"></p>
+    <form id="mergeForm" class="inline" hidden><input id="code" autocomplete="off" data-i18n-ph="paste"><button class="secondary" data-i18n="merge"></button></form>
+    <p id="mergeMsg" class="hint" role="status"></p>
     <h2 data-i18n="ranking"></h2>
     <ol id="board"></ol>
     <form id="addForm" class="inline"><input id="name" maxlength="20" autocomplete="off" data-i18n-ph="addPh"><button class="secondary" data-i18n="add"></button></form>
     <h2 data-i18n="goal"></h2>
     <div class="bar"><i id="goalFill"></i></div>
     <p id="goalLine"></p>
-    <h2 data-i18n="phones"></h2>
-    <p class="hint" data-i18n="phonesHint"></p>
-    <button id="send" class="secondary" data-i18n="send"></button>
-    <form id="mergeForm" class="inline"><input id="code" autocomplete="off" data-i18n-ph="paste"><button class="secondary" data-i18n="merge"></button></form>
-    <p id="mergeMsg" class="hint" role="status"></p>
+    <input id="reward" class="wide-input" maxlength="40" autocomplete="off" data-i18n-ph="rewardPh">
   </section>
 </main>
 

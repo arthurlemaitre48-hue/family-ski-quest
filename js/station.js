@@ -106,18 +106,23 @@ export async function slopeStats(slopes) {
 
 export async function loadStation({ lat, lon, radius = 7000 }, fresh = false) {
   const key = `https://station.local/v2/${lat.toFixed(3)},${lon.toFixed(3)},${radius}`;
-  let cache;
+  let cache, old = null;
   try {
     cache = await caches.open(CACHE);
     const hit = !fresh && (await cache.match(key));
     if (hit) {
       const saved = await hit.json();
-      if (Date.now() - saved.at < 14 * 864e5) return saved.ways;
+      old = saved.ways;
+      if (Date.now() - saved.at < 14 * 864e5) return old;
     }
   } catch { /* no cache available */ }
-  const ways = parseWays((await overpass(lat, lon, radius)).elements);
+  let ways;
+  try { ways = parseWays((await overpass(lat, lon, radius)).elements); }
+  catch (e) { if (old) return old; throw e; } // no signal on the mountain: use what we have
   const complete = await addHeights(ways);
-  if (ways.length && complete) try { await cache.put(key, new Response(JSON.stringify({ at: Date.now(), ways }))); } catch { /* full */ }
+  if (!complete && old) return old;
+  // without heights it is kept for offline use only, and fetched again next time (at: 0)
+  if (ways.length) try { await cache.put(key, new Response(JSON.stringify({ at: complete ? Date.now() : 0, ways }))); } catch { /* full */ }
   return ways;
 }
 
