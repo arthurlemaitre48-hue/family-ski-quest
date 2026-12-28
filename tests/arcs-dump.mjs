@@ -53,3 +53,14 @@ for (const level of [1, 3]) {
   }
   console.log(`unfiltered level ${level}: ${new Set(best.map((s) => s.name)).size}/${names.size} names reachable; missed: ${[...names].filter((n) => !best.some((s) => s.name === n)).join(', ')}`);
 }
+
+const kept = new Set(ways.map((w) => w.id));
+for (const want of ['La Forêt', 'Plan Bois', 'Arpette', 'Lys', 'Marmottes']) {
+  for (const s of all.filter((x) => x.name === want && x.diff <= 3)) {
+    let route = null;
+    for (const st of R.lifts.filter((l) => km(at['Arc 1600'], R.nodes[l.node]) < 0.6)) if ((route ||= slopeRouter(R, st.node, 3)(s))) break;
+    if (!route) continue;
+    console.log(`needs ${want}: ${route.route.steps.filter((x) => x.type === 'piste' && !kept.has(R.ways[x.way].id)).map((x) => `"${x.name}" d${x.diff} ${x.len.toFixed(2)}km wild=${R.ways[x.way].wild}`).join('; ') || 'nothing dropped'}`);
+    break;
+  }
+}
