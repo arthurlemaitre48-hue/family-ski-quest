@@ -109,6 +109,7 @@
     </dl>
     <button id="go" class="primary"></button>
     <button id="pocketBtn" class="secondary" data-i18n="pocket" hidden></button>
+    <button id="dayBtn" class="secondary wide" data-i18n="dmOpen" hidden></button>
     <button id="home" class="secondary wide" data-i18n="home" hidden></button>
     <button id="battery" class="secondary wide" data-i18n="battery" hidden></button>
     <label class="switch"><input type="checkbox" id="voice"><span data-i18n="voice"></span></label>
@@ -162,6 +163,13 @@
 </dialog>
 
 <dialog id="sheet"></dialog>
+
+<dialog id="daymap">
+  <header class="row"><h2 data-i18n="dmTitle"></h2><button type="button" class="link" data-close data-i18n="close"></button></header>
+  <div id="dayMapView"></div>
+  <div class="row daybar"><p id="dayNote" class="hint"></p><button type="button" id="dayAll" class="link" data-i18n="dmAll"></button></div>
+  <ol id="dayList"></ol>
+</dialog>
 
 <template id="picker">
   <form class="inline search"><input type="search" enterkeyhint="search" autocomplete="off" data-i18n-ph="search"><button class="secondary" aria-label="OK">OK</button></form>

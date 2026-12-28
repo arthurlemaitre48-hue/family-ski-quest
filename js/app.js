@@ -8,6 +8,8 @@ import { fmt, short, starHtml, duration, hoursTable, missionsHtml, missionText, 
 import { follow, offRoute } from './guide.js';
 import { isNative, tracker, clipboard, startTracking, speak, canSpeak, nativeShare } from './native.js';
 import { newSession, addFix, toRecord, liftDetector, slopeFinder } from './track.js';
+import { openDayMap } from './daymap.js';
+import { whereAmI, resortAt } from './official.js';
 import { STAR_KM, factor, starGates, starsFor, standing, exportCode, importCode, dayOf, hourly, dayStats, missionsFor, familyDay, gaps, lastDay, daysWon, withMe, countOnce, sendable } from './game.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,13 +39,24 @@ const COLOR_KEYS = ['green', 'blue', 'red', 'black'];
 const map = L.map('map', { zoomControl: false }).setView([46, 7], 6);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, crossOrigin: true, attribution: '© OpenStreetMap, terrain Mapzen/AWS' }).addTo(map);
 const slopeLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map), trail = L.polyline([], { color: '#ff5a14', weight: 5 }).addTo(map);
-let meDot = null, lastPos = null;
+let meDot = null, lastPos = null, ways = [], places = [], namedAt = null;
 new ResizeObserver(() => map.invalidateSize()).observe($('mapwrap'));
 
 function showMe(p) {
   lastPos = p;
   if (!meDot) meDot = L.circleMarker(p, { radius: 8, color: '#fff', weight: 3, fillColor: '#ff5a14', fillOpacity: 1 }).addTo(map);
   else meDot.setLatLng(p);
+  if (!namedAt || km(p, namedAt) > 0.05) nameStation();
+}
+/** the button on the map says where you are: "Arc 2000, Les Arcs" */
+function nameStation() {
+  let text = graph ? station.name : t('pick');
+  if (graph && lastPos && graph.nodes.some((n) => km(lastPos, n) < 1)) { // only when this is the map we stand on
+    namedAt = lastPos;
+    const { resort, village } = whereAmI(lastPos, places), area = resort || station.name;
+    text = village && village !== area ? `${village}, ${area}` : area;
+  }
+  $('stationBtn').textContent = text;
 }
 const position = () => new Promise((ok, fail) => {
   if (!navigator.geolocation) return fail(new Error('gps'));
@@ -132,14 +145,16 @@ async function openStation(s, quiet = false) {
   $('find').disabled = true;
   map.setView([s.lat, s.lon], 13);
   try {
-    const ways = await loadStation(s);
+    const found = await loadStation(s);
     if (mine !== request) return;
-    if (!ways.some((w) => w.type === 'piste')) return setStatus(quiet ? '' : 'noData');
+    if (!found.some((w) => w.type === 'piste')) return setStatus(quiet ? '' : 'noData');
     station = s; save('station', s);
+    ways = found; places = found.places || []; namedAt = null;
     graph = buildGraph(ways); nearLift = liftDetector(ways); slopeAt = slopeFinder(ways); slopes = groupSlopes(ways);
     routes = []; routeLayer.clearLayers(); slopeLayer.clearLayers(); $('result').replaceChildren(); $('wishResult').replaceChildren();
     const renderer = L.canvas();
     for (const w of ways) {
+      if (w.link) continue;
       L.polyline(w.pts, w.type === 'lift' ? { renderer, color: '#33415c', weight: 1.5, dashArray: '2 5' } : { renderer, color: HEX[w.diff], weight: 2.5, opacity: 0.75 }).addTo(slopeLayer);
     }
     const around = ways.filter((w) => km(w.pts[0], [s.lat, s.lon]) < 3).flatMap((w) => w.pts);
@@ -178,7 +193,7 @@ function radios(host, items, current, pick) {
 function renderPlanner() {
   const ready = !!graph;
   $('welcome').hidden = ready; $('planner').hidden = !ready;
-  $('stationBtn').textContent = ready ? station.name : t('pick');
+  nameStation();
   if (!ready) return;
   const clear = () => { routes = []; routeLayer.clearLayers(); $('result').replaceChildren(); $('wishResult').replaceChildren(); renderPlanner(); };
   const change = (k) => (v) => { prefs[k] = v; save('prefs', prefs); clear(); };
@@ -564,6 +579,7 @@ function renderSki() {
   $('go').classList.toggle('stop', !!live);
   $('go').disabled = finishing;
   $('pocketBtn').hidden = !live || isNative;
+  $('dayBtn').hidden = !live && !todays(who).length;
   $('battery').hidden = !isNative || !restricted;
   $('home').hidden = !graph;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), android = /android/i.test(navigator.userAgent);
@@ -574,6 +590,10 @@ function renderSki() {
   drawnAt = 0; // something was asked for: draw everything now
   renderLive();
 }
+/** today's sessions of the person on this phone, the running one included */
+const todayRecords = () => [...todays(who), ...(live && live.who === who && dayOf(live.start) === dayOf(Date.now()) ? [toRecord(live)] : [])];
+$('dayBtn').onclick = () => openDayMap($('daymap'), todayRecords(), ways);
+
 function renderLive() {
   $('speed').textContent = $('pSpeed').textContent = Math.round(lastSpeed);
   $('liveKm').textContent = $('pKm').textContent = fmt(live?.dist || 0);
@@ -625,8 +645,9 @@ async function detectStation(p) {
   if (Date.now() - detectedAt < 5 * 60000) return;
   detectedAt = Date.now();
   if (graph && graph.nodes.some((n) => km(p, n) < 3)) return; // still on this map
-  let found = { name: t('near'), lat: p[0], lon: p[1], radius: 7000 };
-  try { found = (await nearbyStations(p[0], p[1]))[0] || found; } catch { /* keep the position */ }
+  const resort = PRESETS.find(([name]) => name === resortAt(p)?.name);
+  let found = resort ? { name: resort[0], lat: resort[1], lon: resort[2], radius: 8000 } : { name: t('near'), lat: p[0], lon: p[1], radius: 7000 };
+  if (!resort) try { found = (await nearbyStations(p[0], p[1]))[0] || found; } catch { /* keep the position */ }
   stationReady = openStation(found, true);
 }
 
@@ -827,6 +848,7 @@ function openRecap(r) {
   sheet.innerHTML = recapHtml({ records, sessions, family, colorOf, initial, me: who, sizes });
   wireSheet(() => openRecap(r));
   $('passAwards').onclick = () => openAwards(day);
+  if ($('passMap')) $('passMap').onclick = () => openDayMap($('daymap'), records, ways);
   sheet.querySelectorAll('[data-with]').forEach((b) => (b.onclick = () => {
     sessions = withMe(sessions, records, b.dataset.with, b.getAttribute('aria-pressed') !== 'true'); save('sessions', sessions);
     renderFamily(); renderSki();
@@ -1106,5 +1128,14 @@ function renderAll() {
 show('route');
 renderAll();
 if (station) stationReady = openStation(station);
+/* say where we are as soon as the app opens; away from a known resort the chosen station stays */
+position().then(async (p) => {
+  await stationReady;
+  showMe(p);
+  if (!station || resortAt(p)) await detectStation(p);
+  await stationReady;
+  namedAt = null; nameStation();
+  if (graph?.nodes.some((n) => km(p, n) < 1)) map.setView(p, 14, { animate: false });
+}).catch(() => {});
 resume();
 if (!isNative && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

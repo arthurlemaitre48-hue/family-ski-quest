@@ -23,7 +23,7 @@ export function slopeFinder(ways) {
   const CELL = 0.002, grid = new Map();
   const at = (x) => Math.floor(x / CELL);
   for (const w of ways) {
-    if (w.type !== 'piste') continue;
+    if (w.type !== 'piste' || w.link) continue;
     for (let i = 1; i < w.pts.length; i++) {
       const a = w.pts[i - 1], b = w.pts[i];
       for (let y = at(Math.min(a[0], b[0])); y <= at(Math.max(a[0], b[0])); y++) {

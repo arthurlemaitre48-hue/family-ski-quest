@@ -1,5 +1,6 @@
 // run: node --test tests/*.mjs
 import { unpackDay, timeline, SKI } from '../js/path.js';
+import { tidy, whereAmI } from '../js/official.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
@@ -560,4 +561,30 @@ test('the day line keeps turns, stops and lifts', () => {
   assert.ok(day.points.length < 80, `${day.points.length} points`);
   const items = timeline([r]).items;
   assert.ok(items.some((x) => x.type === 'stop') && items.some((x) => x.type === SKI));
+});
+
+test('in Les Arcs only the official pistes are slopes', () => {
+  const way = (name, at, len, extra = {}) => ({ type: 'piste', diff: 1, name, ref: '', pts: [at, [at[0] + len / 111.2, at[1]]], ...extra });
+  const arc = [45.572, 6.832];
+  const out = tidy([
+    way('Les Marmottes', arc, 1), way('Comborcière', arc, 2, { diff: 4, wild: true }), way('Vallée de l’Arc 2', arc, 1),
+    way('', arc, 0.2), way('', arc, 2), way('Deux Têtes', arc, 2, { wild: true }), way('Route des Espagnols', arc, 2), way('Golf Club', arc, 2),
+    { type: 'lift', name: 'Varet', pts: [arc, [45.58, 6.84]] },
+  ]);
+  assert.deepEqual(out.map((w) => `${w.name}${w.link ? '(link)' : ''}`), ['Les Marmottes', 'Comborcière', 'Vallée de l’Arc 2', '(link)', '(link)', 'Varet']);
+  assert.equal(out[1].diff, 3);
+  assert.deepEqual(groupSlopes(out).map((s) => s.name).sort(), ['Comborcière', 'Les Marmottes', 'Vallée de l’Arc 2']);
+  assert.equal(slopeFinder([out[3]])(arc), null);
+});
+
+test('elsewhere nameless tracks and off-piste are not slopes', () => {
+  const way = (name, len, extra = {}) => ({ type: 'piste', diff: 1, name, ref: '', pts: [[46, 7], [46 + len / 111.2, 7]], ...extra });
+  assert.deepEqual(tidy([way('A', 1), way('B', 1), way('', 2), way('Couloir', 1, { wild: true })]).map((w) => w.name), ['A', 'B']);
+  assert.equal(tidy([way('', 1), way('', 2)]).length, 2, 'where the map has no names at all, keep the pistes');
+});
+
+test('says which village you are at', () => {
+  assert.deepEqual(whereAmI([45.5722, 6.8325]), { resort: 'Les Arcs', village: 'Arc 2000' });
+  assert.deepEqual(whereAmI([45.556, 6.85]), { resort: 'Les Arcs', village: '' });
+  assert.deepEqual(whereAmI([46.0001, 7], [['Verbier', 46, 7]]), { resort: '', village: 'Verbier' });
 });

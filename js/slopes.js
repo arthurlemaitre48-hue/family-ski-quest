@@ -7,7 +7,7 @@ const length = (pts) => pts.reduce((a, p, i) => (i ? a + km(pts[i - 1], p) : 0),
 export function groupSlopes(ways) {
   const groups = new Map();
   ways.forEach((w, i) => {
-    if (w.type !== 'piste' || w.diff > 3) return;
+    if (w.type !== 'piste' || w.link || w.diff > 3) return;
     const key = w.ref || w.name ? `${w.diff}|${w.ref}|${w.name}` : 'way' + i;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(i);

@@ -14,7 +14,7 @@ export function parseWays(elements) {
     const kind = t.aerialway || (t.railway === 'funicular' ? 'funicular' : null);
     const lift = LIFTS.has(kind) || kind === 'funicular';
     if (!piste && !lift) continue;
-    if (piste && !lift && (t.area === 'yes' || t['piste:grooming'] === 'backcountry')) continue;
+    if (piste && !lift && t.area === 'yes') continue;
     const ref = t['piste:ref'] || t.ref || '';
     ways.push({
       id: el.id,
@@ -24,6 +24,9 @@ export function parseWays(elements) {
       name: t['piste:name'] || t.name || '',
       ref,
       groom: t['piste:grooming'] || '',
+      join: !lift && t['piste:type'] === 'connection',
+      // off-piste as far as the map knows; tidy() in official.js decides what to do with it
+      wild: !lift && (t['piste:grooming'] === 'backcountry' || /freeride|extreme/.test(t['piste:difficulty'] || '')),
       pts: g.map((p) => [p.lat, p.lon]),
     });
   }
@@ -277,6 +280,10 @@ function describe(G, start, r, level) {
   for (const e of r.path) {
     if (e.way < 0) { steps.at(-1)?.line.push(G.nodes[e.to]); continue; }
     const w = G.ways[e.way], last = steps.at(-1);
+    if (w.link) { // a way across is part of the run you are on, not a step of its own
+      if (last) { if (last.type === 'piste') last.len += e.len; last.line.push(G.nodes[e.to]); }
+      continue;
+    }
     const same = last && last.type === w.type && (last.way === e.way || (last.diff === w.diff && (w.ref || w.name) && last.ref === w.ref && last.name === w.name));
     if (same) { last.len += e.len; last.line.push(G.nodes[e.to]); last.way = e.way; }
     else steps.push({ way: e.way, type: w.type, kind: w.kind, diff: w.diff, name: w.name, ref: w.ref, up: w.up || 0, len: e.len, line: [G.nodes[e.from], G.nodes[e.to]] });
