@@ -1,4 +1,5 @@
 import { parseWays } from './route.js';
+import { tidy } from './official.js';
 import { km } from './util.js';
 import { sample, steepness } from './slopes.js';
 
@@ -59,7 +60,7 @@ export async function nearbyStations(lat, lon) {
 
 async function overpass(lat, lon, radius) {
   const at = `(around:${radius},${lat},${lon})`;
-  const query = `[out:json][timeout:60];(way["piste:type"~"^(downhill|connection)$"]${at};way["aerialway"]${at};way["railway"="funicular"]${at};);out geom;`;
+  const query = `[out:json][timeout:60];(way["piste:type"~"^(downhill|connection)$"]${at};way["aerialway"]${at};way["railway"="funicular"]${at};);out geom;node["place"~"^(town|village|hamlet|suburb|neighbourhood|quarter)$"]${at};out;`;
   let error;
   for (const url of MIRRORS) {
     try { return await getJson(url, { method: 'POST', body: new URLSearchParams({ data: query }) }, 45); }
@@ -187,25 +188,33 @@ export async function slopeStats(slopes) {
 }
 
 export async function loadStation({ lat, lon, radius = 7000 }, fresh = false) {
-  const key = `https://station.local/v3/${lat.toFixed(3)},${lon.toFixed(3)},${radius}`;
+  const key = `https://station.local/v4/${lat.toFixed(3)},${lon.toFixed(3)},${radius}`;
   let cache, old = null;
+  const ready = (saved) => Object.assign(tidy(saved.ways), { places: saved.places || [] });
   try {
     cache = await caches.open(CACHE);
     const hit = !fresh && (await cache.match(key));
     if (hit) {
       const saved = await hit.json();
-      old = saved.ways;
-      if (Date.now() - saved.at < 14 * 864e5) return old;
+      old = saved;
+      if (Date.now() - saved.at < 14 * 864e5) return ready(old);
     }
   } catch { /* no cache available */ }
-  let ways;
-  try { ways = parseWays((await overpass(lat, lon, radius)).elements); }
-  catch (e) { if (old) return old; throw e; } // no signal on the mountain: use what we have
+  let ways, places;
+  try {
+    const { elements } = await overpass(lat, lon, radius);
+    ways = parseWays(elements);
+    places = elements.filter((e) => e.type === 'node' && e.tags?.name).map((e) => [e.tags.name, e.lat, e.lon]);
+  } catch (e) { // no signal on the mountain: use what we have, even from an older version of the app
+    old ||= await cache?.match(key.replace('/v4/', '/v3/')).then((r) => r?.json()).catch(() => null);
+    if (old) return ready(old);
+    throw e;
+  }
   const complete = await addHeights(ways);
-  if (!complete && old) return old;
+  if (!complete && old) return ready(old);
   // without heights it is kept for offline use only, and fetched again next time (at: 0)
-  if (ways.length) try { await cache.put(key, new Response(JSON.stringify({ at: complete ? Date.now() : 0, ways }))); } catch { /* full */ }
-  return ways;
+  if (ways.length) try { await cache.put(key, new Response(JSON.stringify({ at: complete ? Date.now() : 0, ways, places }))); } catch { /* full */ }
+  return ready({ ways, places });
 }
 
 export async function weather({ lat, lon }) {

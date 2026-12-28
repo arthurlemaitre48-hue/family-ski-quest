@@ -227,7 +227,7 @@ export function withMe(sessions, records, name, on) {
   if (!on) return rest;
   // their own recording of those hours wins; top speed belongs to whoever held the phone
   const copies = records.filter((r) => !r.with && !rest.some((s) => s.who === name && overlap(s, r))).map((r) => ({
-    ...r, id: `${r.id}~${name}`, who: name, with: r.who, max: 0, maxOn: '', segs: [], pts: [],
+    ...r, id: `${r.id}~${name}`, who: name, with: r.who, max: 0, maxOn: '', segs: [], pts: [], path: null,
     hours: Object.fromEntries(Object.entries(r.hours || {}).map(([h, x]) => [h, { ...x, max: 0 }])),
   }));
   return [...rest, ...copies];

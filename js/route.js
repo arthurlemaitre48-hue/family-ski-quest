@@ -14,7 +14,7 @@ export function parseWays(elements) {
     const kind = t.aerialway || (t.railway === 'funicular' ? 'funicular' : null);
     const lift = LIFTS.has(kind) || kind === 'funicular';
     if (!piste && !lift) continue;
-    if (piste && !lift && (t.area === 'yes' || t['piste:grooming'] === 'backcountry')) continue;
+    if (piste && !lift && t.area === 'yes') continue;
     const ref = t['piste:ref'] || t.ref || '';
     ways.push({
       id: el.id,
@@ -24,6 +24,8 @@ export function parseWays(elements) {
       name: t['piste:name'] || t.name || '',
       ref,
       groom: t['piste:grooming'] || '',
+      // off-piste as far as the map knows; tidy() in official.js decides what to do with it
+      wild: !lift && (t['piste:grooming'] === 'backcountry' || /freeride|extreme/.test(t['piste:difficulty'] || '')),
       pts: g.map((p) => [p.lat, p.lon]),
     });
   }

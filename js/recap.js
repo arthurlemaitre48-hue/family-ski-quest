@@ -191,6 +191,7 @@ export function recapHtml({ records, sessions, family, colorOf, initial, me, siz
     ${familyBars(board, me || who, colorOf, initial)}
     ${mine ? withHtml(records, sessions, family, colorOf, initial) : ''}
     <button type="button" class="secondary wide gold" id="passAwards">${esc(t(today ? 'awardsBtn' : 'awardsPastTitle'))}</button>
+    ${records.some((r) => r.path || r.pts?.length > 1) ? `<button type="button" class="secondary wide" id="passMap">${esc(t('dmOpen'))}</button>` : ''}
     ${mine ? `<button type="button" class="primary" id="passShare">${esc(t('send'))}</button>` : ''}
     <button type="button" class="secondary wide" id="passAdd">${esc(t('addTheirs'))}</button>
     <form class="inline" id="passMerge" hidden><input autocomplete="off" aria-label="${esc(t('pasteDay'))}" placeholder="${esc(t('pasteDay'))}"><button class="secondary">OK</button></form>
