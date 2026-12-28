@@ -657,7 +657,7 @@ function onFixes(fixes, offset) {
     if (idx !== guide.idx) { guide.idx = idx; save('guide', guide); if (fresh) say(t('sayNext', { x: stepLabel(guide.steps[idx]) })); }
     off = offRoute(guide.steps, guide.idx, fix.p);
   }
-  if (fixes.length > 5 || Date.now() - lastSave > 4000) { save('live', live); lastSave = Date.now(); }
+  if (fixes.length > 5 || Date.now() - lastSave > 4000) { saveLive(); lastSave = Date.now(); }
   if (tracker && Date.now() - noteAt > 30000) { noteAt = Date.now(); tracker.update(noteTexts()); }
 
   if (document.hidden) return; // screen off: keep counting, draw later
@@ -691,9 +691,18 @@ function startSession() {
 /** storage full: older days keep their numbers and lose their map line, so that today fits */
 function saveSessions() {
   while (!save('sessions', sessions)) {
-    const old = sessions.slice(0, -1).find((s) => s.pts?.length);
+    const older = sessions.slice(0, -1);
+    const map = older.find((s) => s.path), line = older.find((s) => s.pts?.length); // the exact route goes first
+    if (map) map.path = null; else if (line) line.pts = []; else return false;
+  }
+  return true;
+}
+/** the running day must survive a reload: old route maps make room for it */
+function saveLive() {
+  while (!save('live', live)) {
+    const old = sessions.find((s) => s.path);
     if (!old) return false;
-    old.pts = [];
+    old.path = null; save('sessions', sessions);
   }
   return true;
 }

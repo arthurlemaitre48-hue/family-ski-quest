@@ -1,4 +1,5 @@
 // run: node --test tests/*.mjs
+import { unpackDay, timeline, SKI } from '../js/path.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseWays, buildGraph, findRoutes, slopeRouter } from '../js/route.js';
@@ -534,4 +535,29 @@ test('a copy received from another phone is not sent back', () => {
   const mine = skied('Mum', 4, { id: 'm1', pts: [[45, 6]] }), theirs = skied('Tom', 6, { id: 'p1~Tom', with: 'Papa', pts: [] });
   const sessions = withMe([mine, theirs], [mine], 'Lea', true);
   assert.deepEqual(sendable(sessions).map((s) => s.id), ['m1', 'm1~Lea']);
+});
+
+test('the day line keeps turns, stops and lifts', () => {
+  const t0 = Date.UTC(2026, 11, 28, 9);
+  const S = newSession('A', t0);
+  let t = t0, lat = 45.572, lon = 6.832, alt = 2400;
+  const go = (dLat, dLon, dAlt, n) => {
+    for (let i = 0; i < n; i++) {
+      t += 1000; lat += dLat; lon += dLon; alt += dAlt;
+      addFix(S, { p: [lat, lon], t, acc: 5, alt, speed: Math.hypot(dLat * 111000, dLon * 78000) });
+    }
+  };
+  // zig-zag down: eight turns, then a two minute stop, then down again
+  for (let turn = 0; turn < 8; turn++) go(-0.00006, turn % 2 ? 0.00009 : -0.00009, -1.5, 12);
+  go(0, 0, 0, 120);
+  go(-0.00008, 0, -1.5, 40);
+  const r = toRecord(S), day = unpackDay(r.path);
+  assert.equal(day.stops.length, 1);
+  assert.ok(Math.abs((day.stops[0].t1 - day.stops[0].t0) / 1000 - 120) < 15);
+  // every corner is on the line, within a few metres
+  const corners = Array.from({ length: 8 }, (_, i) => [45.572 - 0.00006 * 12 * (i + 1), 6.832 + (i % 2 ? 0 : -0.00009 * 12)]);
+  for (const c of corners) assert.ok(day.points.some((x) => Math.hypot((x.p[0] - c[0]) * 111000, (x.p[1] - c[1]) * 78000) < 6), `corner ${c}`);
+  assert.ok(day.points.length < 80, `${day.points.length} points`);
+  const items = timeline([r]).items;
+  assert.ok(items.some((x) => x.type === 'stop') && items.some((x) => x.type === SKI));
 });

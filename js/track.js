@@ -1,4 +1,5 @@
 import { km, segDist } from './util.js';
+import { note, relabel, packDay, SKI, LIFT, CAR } from './path.js';
 
 export function newSession(who, now = Date.now()) {
   return {
@@ -84,7 +85,8 @@ function count(S, e) {
 }
 
 /** what was counted since `since` turned out not to be skiing (lift starting, cable car, road) */
-function takeBack(S, since) {
+function takeBack(S, since, kind = LIFT) {
+  relabel(S, since, kind);
   const i = S.log.findIndex((e) => e.t >= since);
   if (i < 0) return;
   const gone = S.log.splice(i), run = S.run, [max, maxOn] = gone[0].before;
@@ -192,6 +194,12 @@ function steeperThanAnyRoad(trail, t) {
  * Returns ski | lift | still | weak | wait
  */
 export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
+  const result = countFix(S, fix, nearLift, slopeAt);
+  if (result !== 'weak' && S.last === fix) note(S, fix, result, slopeAt(fix.p)); // a jump or a repeat is not on the line
+  return result;
+}
+
+function countFix(S, fix, nearLift, slopeAt) {
   if (fix.acc != null && fix.acc > 35) return 'weak';
   S.log ||= []; S.held ||= []; S.trail ||= []; S.fallen ||= 0; S.veh ||= 0; S.liftEnd ||= 0; S.liftDist ??= -1; S.peak ??= S.ref ?? 0; // older saved sessions
   const last = S.last;
@@ -240,11 +248,11 @@ export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
   S.trail = [...since(S.trail || [], fix.t, 125), { t: fix.t, p: fix.p, v, h: fix.baro != null || (fix.alt != null && !(fix.acc > 20)) ? S.h ?? null : null, near, piste: !!slope }];
 
   {
-    if (onRoad(S, fix.t)) { if (!S.veh || fix.t - S.veh > 300000) takeBack(S, fix.t - 120000); S.veh = fix.t; }
+    if (onRoad(S, fix.t)) { if (!S.veh || fix.t - S.veh > 300000) takeBack(S, fix.t - 120000, CAR); S.veh = fix.t; }
     else if (S.veh && slope && v < 40 && (S.h != null) && !near && fix.t - S.veh > 60000) S.veh = 0;
     else if (S.veh && ((near && S.trend === 'up' && v < 25) || steeperThanAnyRoad(S.trail, fix.t))) S.veh = 0;
     if (S.veh && fix.t - S.veh <= 300000) {
-      takeBack(S, fix.t - 5000); endRun(S);
+      takeBack(S, fix.t - 5000, CAR); endRun(S);
       S.gain = 0; S.held = []; S.fallen = 0; if (S.trend === 'up') { S.trend = null; S.ref = S.h; S.low = { t: fix.t, p: fix.p }; }
       S.state = 'still'; return 'still';
     }
@@ -273,7 +281,7 @@ export function addFix(S, fix, nearLift = () => false, slopeAt = () => null) {
       S.peak = S.ref; S.held = []; if (S.run) endRun(S);
     }
   } else if (S.held?.length) { // the climb was over (top of a lift, a bump): that was skiing
-    if (S.trend === 'down' && wasUp) for (const e of S.held) count(S, e);
+    if (S.trend === 'down' && wasUp) { relabel(S, S.held[0].t, SKI); for (const e of S.held) count(S, e); }
     S.held = [];
   }
   S.vs = [...(S.vs || []), v].slice(-5);
@@ -327,6 +335,7 @@ export function toRecord(S) {
     id: S.id, who: S.who, start: S.start, end: S.end,
     dist: +S.dist.toFixed(2), drop: Math.round(S.drop), time: Math.round(S.time), liftTime: Math.round(S.liftTime),
     max: Math.round(S.max), maxOn: S.maxOn || '', runs: copy.runs, lifts: S.lifts,
+    path: packDay(S),
     longest: +Math.max(0, ...copy.segs.map((x) => x.d)).toFixed(2),
     slopes: new Set(copy.segs.filter((x) => x.name).map((x) => x.diff + x.name)).size,
     hours: round(S.hours, (x) => ({ d: +x.d.toFixed(3), t: Math.round(x.t), max: Math.round(x.max) })),
