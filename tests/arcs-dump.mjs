@@ -55,12 +55,22 @@ for (const level of [1, 3]) {
 }
 
 const kept = new Set(ways.map((w) => w.id));
-for (const want of ['La Forêt', 'Plan Bois', 'Arpette', 'Lys', 'Marmottes']) {
-  for (const s of all.filter((x) => x.name === want && x.diff <= 3)) {
-    let route = null;
-    for (const st of R.lifts.filter((l) => km(at['Arc 1600'], R.nodes[l.node]) < 0.6)) if ((route ||= slopeRouter(R, st.node, 3)(s))) break;
-    if (!route) continue;
-    console.log(`needs ${want}: ${route.route.steps.filter((x) => x.type === 'piste' && !kept.has(R.ways[x.way].id)).map((x) => `"${x.name}" d${x.diff} ${x.len.toFixed(2)}km wild=${R.ways[x.way].wild}`).join('; ') || 'nothing dropped'}`);
-    break;
+const dropped = raw.filter((w) => !kept.has(w.id));
+console.log(`dropped pieces: ${dropped.length}`);
+const reach = (list, want, level) => {
+  const H = buildGraph(list), target = groupSlopes(list).filter((x) => x.name === want && x.diff <= level);
+  return H.lifts.filter((l) => km(at['Arc 1600'], H.nodes[l.node]) < 0.6).some((st) => { const router = slopeRouter(H, st.node, level); return target.some((x) => router(x)); });
+};
+for (const [want, level] of [['La Forêt', 3], ['Plan Bois', 3], ['Arpette', 1], ['Lys', 1], ['Marmottes', 3]]) {
+  if (reach(ways, want, level)) { console.log(`needs ${want}: already reachable`); continue; }
+  const spare = dropped.filter((w) => w.type === 'piste' && w.name !== want);
+  if (!reach([...ways, ...spare], want, level)) { console.log(`needs ${want}: not reachable even with everything`); continue; }
+  let extra = spare;
+  for (let size = Math.ceil(extra.length / 2); size >= 1; size = size === 1 ? 0 : Math.ceil(size / 2)) {
+    for (let i = 0; i < extra.length;) {
+      const fewer = [...extra.slice(0, i), ...extra.slice(i + size)];
+      if (reach([...ways, ...fewer], want, level)) extra = fewer; else i += size;
+    }
   }
+  console.log(`needs ${want}: ${extra.map((w) => `"${w.name}" ${w.id} d${w.diff} wild=${w.wild} ${w.pts.reduce((a, p, i) => (i ? a + km(w.pts[i - 1], p) : 0), 0).toFixed(2)}km`).join('; ')}`);
 }
