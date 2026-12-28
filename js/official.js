@@ -52,7 +52,7 @@ export function tidy(ways) {
     const real = resort ? resort.known.has(plainName(w.name))
       : !w.wild && (!!(w.name || w.ref) || !namesUsed);
     if (real) out.push(resort ? { ...w, diff: Math.min(w.diff, 3), link: false } : w);
-    else if (!w.wild && (w.join || JOIN.test(plainName(w.name)) || length(w.pts) <= (resort ? 0.5 : 0.4))) out.push({ ...w, link: true, name: '', ref: '' });
+    else if (!w.wild && (w.join || JOIN.test(plainName(w.name)) || length(w.pts) <= (resort ? 1.5 : 0.4))) out.push({ ...w, link: true, name: '', ref: '' });
   }
   return out;
 }
