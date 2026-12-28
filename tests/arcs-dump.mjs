@@ -6,8 +6,14 @@ import { groupSlopes } from '../js/slopes.js';
 import { plainName, resortAt } from '../js/official.js';
 import { km } from '../js/util.js';
 
+const real = globalThis.fetch;
+globalThis.fetch = (url, o = {}) => real(url, { ...o, headers: { ...o.headers, 'User-Agent': 'family-ski-quest-check (github.com/arthurlemaitre48-hue/family-ski-quest)' } });
 const [name, lat, lon] = PRESETS.find((p) => p[0] === 'Les Arcs');
-const ways = await loadStation({ name, lat, lon, radius: 8000 });
+let ways;
+for (let go = 0; !ways; go++) {
+  try { ways = await loadStation({ name, lat, lon, radius: 8000 }); }
+  catch (e) { if (go === 5) throw e; console.log('map server busy', e.message); await new Promise((r) => setTimeout(r, 45000)); }
+}
 const inside = ways.filter((w) => w.type === 'piste' && resortAt(w.pts[w.pts.length >> 1]));
 const slopes = groupSlopes(ways).filter((s) => inside.some((w) => w.name === s.name));
 console.log(`places: ${ways.places.map((p) => p[0]).join(', ')}`);
