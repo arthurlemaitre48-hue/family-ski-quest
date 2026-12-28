@@ -568,10 +568,10 @@ test('in Les Arcs only the official pistes are slopes', () => {
   const arc = [45.572, 6.832];
   const out = tidy([
     way('Les Marmottes', arc, 1), way('Comborcière', arc, 2, { diff: 4, wild: true }), way('Vallée de l’Arc 2', arc, 1),
-    way('', arc, 0.2), way('', arc, 2), way('Deux Têtes', arc, 2, { wild: true }), way('Route des Espagnols', arc, 2),
+    way('', arc, 0.2), way('', arc, 2), way('Deux Têtes', arc, 2, { wild: true }), way('Route des Espagnols', arc, 2), way('Golf Club', arc, 2),
     { type: 'lift', name: 'Varet', pts: [arc, [45.58, 6.84]] },
   ]);
-  assert.deepEqual(out.map((w) => `${w.name}${w.link ? '(link)' : ''}`), ['Les Marmottes', 'Comborcière', 'Vallée de l’Arc 2', '(link)', 'Varet']);
+  assert.deepEqual(out.map((w) => `${w.name}${w.link ? '(link)' : ''}`), ['Les Marmottes', 'Comborcière', 'Vallée de l’Arc 2', '(link)', '(link)', 'Varet']);
   assert.equal(out[1].diff, 3);
   assert.deepEqual(groupSlopes(out).map((s) => s.name).sort(), ['Comborcière', 'Les Marmottes', 'Vallée de l’Arc 2']);
   assert.equal(slopeFinder([out[3]])(arc), null);

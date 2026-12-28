@@ -34,8 +34,11 @@ export const resortAt = (p) => RESORTS.find((r) => inBox(p, r.box)) || null;
 
 const length = (pts) => pts.reduce((a, p, i) => (i ? a + km(pts[i - 1], p) : 0), 0);
 
+/** paths that only take you from one slope to another */
+const JOIN = /^(liaison|vers|acces|retour|chemin|route|boulevard)\b/;
+
 /**
- * The map as a skier knows it. Real pistes stay. A short nameless join stays as a `link`: the route
+ * The map as a skier knows it. Real pistes stay. A way across, or a short nameless join, stays as a `link`: the route
  * finder may cross it, but it is neither drawn nor called a slope. Everything else goes.
  */
 export function tidy(ways) {
@@ -49,7 +52,7 @@ export function tidy(ways) {
     const real = resort ? resort.known.has(plainName(w.name))
       : !w.wild && (!!(w.name || w.ref) || !namesUsed);
     if (real) out.push(resort ? { ...w, diff: Math.min(w.diff, 3), link: false } : w);
-    else if (!w.wild && length(w.pts) <= (resort ? 0.5 : 0.4)) out.push({ ...w, link: true, name: '', ref: '' });
+    else if (!w.wild && (w.join || JOIN.test(plainName(w.name)) || length(w.pts) <= (resort ? 0.5 : 0.4))) out.push({ ...w, link: true, name: '', ref: '' });
   }
   return out;
 }

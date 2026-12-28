@@ -24,6 +24,7 @@ export function parseWays(elements) {
       name: t['piste:name'] || t.name || '',
       ref,
       groom: t['piste:grooming'] || '',
+      join: !lift && t['piste:type'] === 'connection',
       // off-piste as far as the map knows; tidy() in official.js decides what to do with it
       wild: !lift && (t['piste:grooming'] === 'backcountry' || /freeride|extreme/.test(t['piste:difficulty'] || '')),
       pts: g.map((p) => [p.lat, p.lon]),
