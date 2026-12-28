@@ -7,7 +7,12 @@ import { plainName, resortAt } from '../js/official.js';
 import { km } from '../js/util.js';
 
 const real = globalThis.fetch;
-globalThis.fetch = (url, o = {}) => real(url, { ...o, headers: { ...o.headers, 'User-Agent': 'family-ski-quest-check (github.com/arthurlemaitre48-hue/family-ski-quest)' } });
+let elements = [];
+globalThis.fetch = async (url, o = {}) => {
+  const res = await real(url, { ...o, headers: { ...o.headers, 'User-Agent': 'family-ski-quest-check (github.com/arthurlemaitre48-hue/family-ski-quest)' } });
+  if (res.ok && String(url).includes('interpreter')) elements = (await res.clone().json()).elements;
+  return res;
+};
 const [name, lat, lon] = PRESETS.find((p) => p[0] === 'Les Arcs');
 let ways;
 for (let go = 0; !ways; go++) {
@@ -33,4 +38,18 @@ for (const [village, p] of Object.entries(at)) {
     }
     console.log(`${village} level ${level}: ${best}/${wanted.length} from ${from}; missed: ${missed.slice(0, 14).join(', ')}`);
   }
+}
+
+// does the filter cut anything off that the whole map could reach?
+const raw = parseWays(elements), R = buildGraph(raw), all = groupSlopes(raw);
+for (const level of [1, 3]) {
+  const names = new Set(slopes.filter((s) => s.diff <= level && s.len >= 0.3).map((s) => s.name));
+  const starts = R.lifts.filter((l) => km(at['Arc 1600'], R.nodes[l.node]) < 0.6);
+  let best = [];
+  for (const st of starts) {
+    const router = slopeRouter(R, st.node, level);
+    const ok = all.filter((s) => names.has(s.name) && s.diff <= level && router(s));
+    if (ok.length > best.length) best = ok;
+  }
+  console.log(`unfiltered level ${level}: ${new Set(best.map((s) => s.name)).size}/${names.size} names reachable; missed: ${[...names].filter((n) => !best.some((s) => s.name === n)).join(', ')}`);
 }
